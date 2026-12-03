@@ -8,9 +8,24 @@ import uvicorn
 configure_logging(settings.logging.level)
 logger = get_logger(__name__)
 
+from contextlib import asynccontextmanager
+
+# 生命周期管理（预留）
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logger.info(f"【{settings.app.name}】应用启动中...")
+    from app.infra.database import check_database, close_database
+    try:
+        await check_database()
+        yield
+    finally:
+        logger.info("应用关闭中... ")
+        await close_database()
+
 app = FastAPI(
     title=settings.app.name,
     debug=settings.app.debug,
+    lifespan=lifespan,
 )
 
 @app.get("/health", summary="健康检测接口")

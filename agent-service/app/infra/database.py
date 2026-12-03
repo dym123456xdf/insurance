@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import (
 
 from app.core.config import settings
 from app.core.logging import get_logger
+
 logger = get_logger(__name__)
 
 # 1. 数据库连接地址：缺失时直接失败，避免启动后才报错
@@ -28,7 +29,7 @@ engine: AsyncEngine = create_async_engine(
     pool_pre_ping=True,                     # 取出连接时先探活，避免拿到已断开的连接
 )
 
-# 3. 创建异步 Session 工厂
+# 3. 创建异步 Session 工厂对象
 AsyncSessionFactory = async_sessionmaker(
     bind=engine,
     autoflush=False,        # 执行查询前不自动 flush
