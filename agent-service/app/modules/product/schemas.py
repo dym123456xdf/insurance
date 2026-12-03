@@ -1,5 +1,5 @@
 from decimal import Decimal
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel
 
 
 class ProductResponse(BaseModel):
