@@ -39,6 +39,46 @@ class DatabaseSettings(EnvSettings):
     name: str = Field(alias="DB_NAME", default="insurance")
     user: str = Field(alias="DB_USER", default="insurance")
     password: str = Field(alias="DB_PASSWORD", default="insurance123")
+    # --- 以下 4 个是 SQLAlchemy 异步连接池（QueuePool）的参数 ---
+    #
+    # echo：是否把执行的 SQL、参数、耗时打印到日志里
+    #   等价于 SQLAlchemy 的 create_async_engine(..., echo=True)。
+    #   调试时打开，可以直接看到"这次请求到底跑了什么 SQL、耗时多少"，
+    #   排查慢查询非常直观；但生产环境一定要关掉，否则：
+    #     1) 日志量爆炸，慢 SQL 的日志会把磁盘/采集链路打满；
+    #     2) SQL 文本里可能带手机号、身份证等用户敏感信息，属于信息泄露。
+    echo: bool = Field(alias="DB_ECHO", default=False)
+
+    # pool_size：连接池的"常驻连接数"（基本盘）
+    #   池子启动时先建 5 条长连接一直留着，后续请求优先从池里拿。
+    #   类比 Java HikariCP 的 minimumIdle / maximumPoolSize 基数。
+    #   注意这是"每个进程各自一份"的池，不是全服务共享：
+    #   uvicorn 起了 4 个 worker，Postgres 那边实际就是 4 * 5 = 20 条连接。
+    #   设太小（1~2）会在并发上来时频繁建连/断连，反而更慢；
+    #   设太大则白白占着 Postgres 的 max_connections 不放。
+    pool_size: int = Field(alias="DB_POOL_SIZE", default=5)
+
+    # max_overflow：连接池的"弹性扩容"上限（缓冲）
+    #   池里 5 条连接全被占满了（有人正在跑长事务），
+    #   允许临时再多开最多 10 条连接顶上去，等这些请求结束后，
+    #   多出来的连接会被主动关闭，池子回落到 pool_size 的常驻数量。
+    #   类比 HikariCP 的 maximumPoolSize = pool_size + max_overflow。
+    #   所以单进程能同时持有数据库连接的上限 = 5 + 10 = 15 条，
+    #   反推 Postgres 侧 max_connections 要留足余量，否则会报
+    #   "sorry, too many clients already"。
+    max_overflow: int = Field(alias="DB_MAX_OVERFLOW", default=10)
+
+    # pool_recycle：单条连接的最大存活时间（秒），到期主动丢弃重建
+    #   默认 1800 秒 = 30 分钟。
+    #   为什么要 recycle：数据库、NAT 网关、云厂商负载均衡这些中间层，
+    #   经常会把空闲很久的连接悄悄掐掉（防火墙 idle timeout、
+    #   Postgres 的 idle_session_timeout 等），此时客户端池子里握着的
+    #   是一条"已经死了但本地不知道"的连接，等真正要用它发 SQL 时才报错，
+    #   表现为偶发的 500（这种问题最难排查，因为报错时机和断连时机对不上）。
+    #   提前按 30 分钟轮换连接，可以基本规避这类"空闲超时断连"。
+    #   经验值：设为比中间层的空闲超时略小即可，别设太小（如 60 秒），
+    #   否则连接频繁重建，把数据库连接开销白白放大。
+    pool_recycle: int = Field(alias="DB_POOL_RECYCLE", default=1800)
 
     @computed_field
     @property
