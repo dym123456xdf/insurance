@@ -1,0 +1,12 @@
+credential:
+  dashscope_apikey:
+    # 从本地 deploy/milvus/user.yaml 填入你的 DashScope API Key（该文件不提交到 Git）
+    apikey: your_dashscope_api_key
+
+function:
+  rerank:
+    model:
+      providers:
+        ali:
+          credential: dashscope_apikey
+          # url: https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank
