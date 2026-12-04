@@ -1,6 +1,6 @@
-from app.core.exceptions import ApplicationError
+from app.core.exceptions import BusinessException
 
-class ChatThreadNotFoundError(ApplicationError):
+class ChatThreadNotFoundException(BusinessException):
     """当前会话不存在 或者 不属于当前用户"""
 
     # HTTP 状态码

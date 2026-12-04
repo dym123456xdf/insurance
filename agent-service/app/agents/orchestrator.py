@@ -3,7 +3,7 @@ from langgraph.constants import START, END
 from langgraph.graph import StateGraph
 from langgraph.types import Command
 
-from app.core.exceptions import ModelCallError
+from app.core.exceptions import SystemException
 from app.core.logging import get_logger
 from .schemas import InsuranceAgentState, Intent
 from .intent_router import router
@@ -27,7 +27,7 @@ def route_node(state: InsuranceAgentState) -> Command[Intent]:
     # 调用路由工具，完成意图识别
     try:
         result = router.route(messages[-1].text, context)
-    except ModelCallError:
+    except SystemException:
         # 模型调用失败（鉴权/限流/超时）：这是"服务故障"，不是"用户意图不明"。
         # 这里不往上抛，原因有二：
         #   1. SSE 的响应头在第一个数据块之前就已经发出去了，异常抛出去

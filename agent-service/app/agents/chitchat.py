@@ -4,7 +4,7 @@ from langgraph.constants import START, END
 from langgraph.graph import StateGraph
 
 from app.core.config import settings
-from app.core.exceptions import ModelCallError
+from app.core.exceptions import SystemException
 from app.core.logging import get_logger
 from .schemas import InsuranceAgentState
 
@@ -61,7 +61,8 @@ class ChitChatWorkflow:
         except Exception as e:
             # 模型调用失败：收敛成统一的异常类型，不要让原始异常裸奔到 SSE 层
             logger.exception("闲聊模型调用失败")
-            raise ModelCallError(f"闲聊模型调用失败: {e}", cause=e) from e
+            # 真实原因放 cause（只进日志），不放 message（会随响应体发给前端）
+            raise SystemException(cause=e) from e
 
         # 返回结果，更新Message、更新count
         return {

@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -44,7 +46,10 @@ class ChatThreadRepository:
         return chat_thread
 
     # 校验指定会话是否属于指定用户，查不到返回 None
-    async def required_owner(self, user_id: int, id: str) -> ChatThread:
+    # id 传 UUID 对象而不是字符串：chat_threads.id 是 UUID 列，
+    # 字符串会在 asyncpg 层抛类型错误（500 + traceback）。
+    # ID 格式是否合法由业务层判断，这里只负责查库。
+    async def required_owner(self, user_id: int, id: UUID) -> ChatThread | None:
         return await self.session.scalar(
             # SELECT * FROM chat_threads WHERE user_id = 1 AND id = '32'
             select(ChatThread)

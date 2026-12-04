@@ -5,7 +5,7 @@ from langchain.chat_models import init_chat_model
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from app.core.config import settings
-from app.core.exceptions import ModelCallError
+from app.core.exceptions import SystemException
 from app.core.logging import get_logger
 from .schemas import RouteResult
 logger = get_logger(__name__)
@@ -45,7 +45,7 @@ class IntentRouter:
 
         返回 RouteResult 表示识别出的业务意图；
         返回 str 表示命中寒暄规则，直接把固定回复文案带回去。
-        模型调用失败时抛 ModelCallError，不在这里兜底成"识别失败"。
+        模型调用失败时抛 SystemException，不在这里兜底成"识别失败"。
         """
         # 1.寒暄识别（基于规则，正则表达式匹配）
         # 纯本地逻辑，不依赖模型，不会失败；放在 try 外面，
@@ -63,10 +63,11 @@ class IntentRouter:
             ])
         except Exception as e:
             # 模型调用失败（鉴权失败/限流/超时/返回格式不合法），
-            # 统一收敛成 ModelCallError：它是"服务故障"，不是"用户意图不明"，
+            # 统一收敛成 SystemException：它是"系统故障"，不是"用户意图不明"，
             # 两者对前端的提示完全不同，不能混为一谈
             logger.exception("意图识别模型调用失败")
-            raise ModelCallError(f"意图识别模型调用失败: {e}", cause=e) from e
+            # 真实原因放 cause（只进日志），不放 message（会随响应体发给前端）
+            raise SystemException(cause=e) from e
 
         logger.info("意图识别完成", intent=result.intent, reason=result.reason)
         return result

@@ -6,10 +6,10 @@ from langchain_core.messages import AIMessage
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import ModelCallError
+from app.core.exceptions import SystemException
 from app.core.logging import get_logger
 from app.modules.chat_thread.repository import ChatThreadRepository
-from app.modules.chat_thread.exceptions import ChatThreadNotFoundError
+from app.modules.chat_thread.exceptions import ChatThreadNotFoundException
 from .schema import ChatRequest
 
 logger = get_logger(__name__)
@@ -33,7 +33,7 @@ class ChatService:
         chat_thread = await self.repository.required_owner(user_id, request.thread_id)
         if not chat_thread:
             # 指定会话不属于当前用户
-            raise ChatThreadNotFoundError()
+            raise ChatThreadNotFoundException()
 
         # 2.组织消息
         _input = {"messages": [HumanMessage(request.message)]}
@@ -63,9 +63,9 @@ class ChatService:
                         yield ServerSentEvent(data=data.text, event="message")
                     elif data.get('delta') and data['delta'].get('text'):
                         yield ServerSentEvent(data=data['delta'].get('text'), event="message")
-        except ModelCallError as e:
-            # 模型调用失败：真实原因已由底层打过堆栈，这里只补上下文
-            logger.exception("模型调用失败，结束本轮流式响应")
+        except SystemException as e:
+            # 系统异常（模型挂了、依赖挂了……）：真实原因已由底层打过堆栈，这里只补上下文
+            logger.exception("系统异常，结束本轮流式响应")
             # error 事件带结构化错误码，供前端做统一处理
             yield ServerSentEvent(
                 data=json.dumps({"code": e.code, "message": SERVICE_ERROR_MESSAGE}, ensure_ascii=False),

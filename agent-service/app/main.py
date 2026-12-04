@@ -25,7 +25,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.core.config import settings
-from app.core.exceptions import ApplicationError
+from app.core.exceptions import BusinessException, SystemException
 from app.core.logging import configure_logging, get_logger
 
 # 初始化日志系统
@@ -38,6 +38,21 @@ CORS_ORIGINS = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
 ]
+
+
+def _error_response(exc: BusinessException | SystemException) -> JSONResponse:
+    """统一的错误响应体：{"code": ..., "message": ...}。
+
+    业务异常和系统异常是并列的两种异常，但对前端的契约要一致：
+    状态码取自异常类，响应体只暴露对外文案（exc.message），内部细节一律不进响应体。
+    """
+    return JSONResponse(
+        status_code=exc.status_code,  # http状态码
+        content={
+            "code": exc.code,  # 错误码， error_code
+            "message": exc.message,  # 错误消息，error_message
+        },
+    )
 
 
 @asynccontextmanager
@@ -94,7 +109,10 @@ def create_app() -> FastAPI:
     """
     app = FastAPI(
         title=settings.app.name,
-        debug=settings.app.debug,
+        # 固定关闭 Starlette 的 debug 模式：它会把完整 traceback 直接回给浏览器。
+        # FastAPI 的 debug 开关只有这一个作用，所以关掉它不影响别的行为。
+        # 要看堆栈请看服务端日志（下面那个兜底 handler 会打 logger.exception）。
+        debug=False,
         lifespan=lifespan,
     )
 
@@ -113,10 +131,10 @@ def create_app() -> FastAPI:
         logger.debug("执行健康检查")
         return {"status": "ok"}
 
-    # 统一业务异常出口：把 ApplicationError 翻译成规范的错误响应
-    @app.exception_handler(ApplicationError)
-    async def handle_application_error(
-        request: Request, exc: ApplicationError
+    # 统一业务异常出口：把 BusinessException 翻译成规范的错误响应
+    @app.exception_handler(BusinessException)
+    async def handle_business_exception(
+        request: Request, exc: BusinessException
     ) -> JSONResponse:
         logger.error(
             "处理业务异常",
@@ -124,11 +142,40 @@ def create_app() -> FastAPI:
             code=exc.code,
             message=exc.message,
         )
+        return _error_response(exc)
+
+    # 系统异常（上游模型挂了、数据库宕机、第三方库炸了……）：
+    # 和 BusinessException 是并列关系（不是业务规则问题，是我这边的依赖坏了），
+    # 但同样要走统一出口，否则漏出去就是 500 + 完整 traceback。
+    # 对外只给固定文案（exc.message），内部原因（exc.cause）只进日志。
+    @app.exception_handler(SystemException)
+    async def handle_system_error(
+        request: Request, exc: SystemException
+    ) -> JSONResponse:
+        logger.error(
+            "处理系统异常",
+            path=request.url.path,
+            code=exc.code,
+            message=exc.message,
+            cause=str(exc.cause) if exc.cause else None,
+        )
+        return _error_response(exc)
+
+    # 兜底：任何没被上面两类接住的异常（代码 bug、第三方库炸了……），
+    # 都统一收敛成规范错误响应，不再把 traceback 发到浏览器。
+    # 真实原因（含完整堆栈）写进服务端日志，客户端只拿到干净的结构化错误。
+    # 注意 FastAPI 自带的 HTTPException(404/405)、RequestValidationError(422)
+    # 由内层 ExceptionMiddleware 各自处理，走不到这里，行为不受影响。
+    @app.exception_handler(Exception)
+    async def handle_unexpected_error(
+        request: Request, exc: Exception
+    ) -> JSONResponse:
+        logger.exception("未预期的异常", path=request.url.path)
         return JSONResponse(
-            status_code=exc.status_code,  # http状态码
+            status_code=500,
             content={
-                "code": exc.code,  # 错误码， error_code
-                "message": exc.message,  # 错误消息，error_message
+                "code": "INTERNAL_ERROR",
+                "message": "服务器内部错误，请稍后重试",
             },
         )
 
