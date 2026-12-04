@@ -4,7 +4,7 @@ from langchain_core.messages import HumanMessage, AIMessage
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .exceptions import ChatThreadNotFound
+from .exceptions import ChatThreadNotFoundError
 from .repository import ChatThreadRepository
 from .models import ChatThread
 from .schemas import ChatHistoryResponse, ChatMessageResponse
@@ -38,7 +38,7 @@ class ChatThreadService:
             # 1.查询会话，校验会话是否属于当前用户
             chat_thread = await self.repository.required_owner(user_id, id)
             if not chat_thread:
-                raise ChatThreadNotFound()
+                raise ChatThreadNotFoundError()
             # 2.删除会话的历史消息（State的所有的快照）
             await self.agent.checkpointer.adelete_thread(id)
             # 3.删除会话
@@ -51,7 +51,7 @@ class ChatThreadService:
             chat_thread = await self.repository.required_owner(user_id, id)
             if not chat_thread:
                 # raise: 就是指扔出去一个异常，代码会立刻终止，结束运行，把异常扔给调用者
-                raise ChatThreadNotFound()
+                raise ChatThreadNotFoundError()
             # 2.修改标题，并返回刷新后的最新数据
             return await self.repository.update_title(chat_thread, title)
 
@@ -61,7 +61,7 @@ class ChatThreadService:
         chat_thread = await self.repository.required_owner(user_id, thread_id)
         if not chat_thread:
             # raise: 就是指扔出去一个异常，代码会立刻终止，结束运行，把异常扔给调用者
-            raise ChatThreadNotFound()
+            raise ChatThreadNotFoundError()
         # 2.查询会话历史：按 thread_id 从 checkpointer 里取出状态快照
         config = {"configurable": {"thread_id": thread_id}}
         state_snapshot = await self.agent.aget_state(config)
