@@ -24,6 +24,9 @@ deploy/milvus/user.yaml
 .vscode/
 *.iml
 
+# ---------- 学习笔记本：独立私有仓库 insurance-notebooks ----------
+agent-service/notebooks/
+
 # ---------- Claude Code 本地设置（勿提交） ----------
 .claude/settings.local.json
 
