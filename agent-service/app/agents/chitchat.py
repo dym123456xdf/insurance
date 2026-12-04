@@ -4,6 +4,7 @@ from langgraph.constants import START, END
 from langgraph.graph import StateGraph
 
 from app.core.config import settings
+from app.core.exceptions import ModelCallError
 from app.core.logging import get_logger
 from .schemas import InsuranceAgentState
 
@@ -55,7 +56,12 @@ class ChitChatWorkflow:
 
         logger.info(f"当前闲聊次：{count}")
         # 没超过闲聊最大轮次，可以正常对话
-        response = self.model.invoke([SystemMessage(SYSTEM_MESSAGE)] + state['messages'])
+        try:
+            response = self.model.invoke([SystemMessage(SYSTEM_MESSAGE)] + state['messages'])
+        except Exception as e:
+            # 模型调用失败：收敛成统一的异常类型，不要让原始异常裸奔到 SSE 层
+            logger.exception("闲聊模型调用失败")
+            raise ModelCallError(f"闲聊模型调用失败: {e}", cause=e) from e
 
         # 返回结果，更新Message、更新count
         return {

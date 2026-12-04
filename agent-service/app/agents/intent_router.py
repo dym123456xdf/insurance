@@ -5,6 +5,7 @@ from langchain.chat_models import init_chat_model
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from app.core.config import settings
+from app.core.exceptions import ModelCallError
 from app.core.logging import get_logger
 from .schemas import RouteResult
 logger = get_logger(__name__)
@@ -39,24 +40,35 @@ class IntentRouter:
         self,
         query: str, # 用户本轮的提问
         context: str    # 历史对话的上下文（上一轮的工作流名字、上一轮AI回复的消息）
-    ) -> RouteResult:
-        try:
-            # 1.寒暄识别（基于规则，正则表达式匹配）
-            intent = match_social_intent(query)
-            if intent:
-                # 识别出是寒暄中的一种，返回寒暄固定回复
-                return response_by_social_intent(intent)
+    ) -> RouteResult | str:
+        """识别用户意图。
 
-            # 2.基于模型识别意图
+        返回 RouteResult 表示识别出的业务意图；
+        返回 str 表示命中寒暄规则，直接把固定回复文案带回去。
+        模型调用失败时抛 ModelCallError，不在这里兜底成"识别失败"。
+        """
+        # 1.寒暄识别（基于规则，正则表达式匹配）
+        # 纯本地逻辑，不依赖模型，不会失败；放在 try 外面，
+        # 万一它出错，那是代码 bug，应该直接暴露而不是伪装成模型故障
+        intent = match_social_intent(query)
+        if intent:
+            # 识别出是寒暄中的一种，返回寒暄固定回复
+            return response_by_social_intent(intent)
+
+        # 2.基于模型识别意图
+        try:
             result: RouteResult = self.route_model.invoke([
                 SystemMessage(content=SYSTEM_PROMPT),
                 HumanMessage(content=f"用户问题:{query}\n 历史上下文：{context}\n")
             ])
-        except Exception:
-            # 兜底方案，意图识别失败了，返回固定回复
-            result = RouteResult(intent="fallback", reason="意图识别出现异常")
+        except Exception as e:
+            # 模型调用失败（鉴权失败/限流/超时/返回格式不合法），
+            # 统一收敛成 ModelCallError：它是"服务故障"，不是"用户意图不明"，
+            # 两者对前端的提示完全不同，不能混为一谈
+            logger.exception("意图识别模型调用失败")
+            raise ModelCallError(f"意图识别模型调用失败: {e}", cause=e) from e
 
-        logger.info(f"意图识别完成，intent:{result.intent}, reason:{result.reason}")
+        logger.info("意图识别完成", intent=result.intent, reason=result.reason)
         return result
 
 

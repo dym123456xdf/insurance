@@ -3,10 +3,14 @@ from langgraph.constants import START, END
 from langgraph.graph import StateGraph
 from langgraph.types import Command
 
+from app.core.exceptions import ModelCallError
+from app.core.logging import get_logger
 from .schemas import InsuranceAgentState, Intent
 from .intent_router import router
 from .chitchat import init_chitchat_agent
 from .insurance_advisor import init_insurance_advisor
+
+logger = get_logger(__name__)
 
 # 1.定义节点
 
@@ -21,7 +25,24 @@ def route_node(state: InsuranceAgentState) -> Command[Intent]:
     context = f"上一轮工作流：{previous_workflow} \n 上一轮AI回复的信息：{previous_ai_message}"
 
     # 调用路由工具，完成意图识别
-    result = router.route(messages[-1].text, context)
+    try:
+        result = router.route(messages[-1].text, context)
+    except ModelCallError:
+        # 模型调用失败（鉴权/限流/超时）：这是"服务故障"，不是"用户意图不明"。
+        # 这里不往上抛，原因有二：
+        #   1. SSE 的响应头在第一个数据块之前就已经发出去了，异常抛出去
+        #      前端只会拿到一个断掉的流，拿不到规范的错误码；
+        #   2. 一个节点挂掉不该让整轮会话崩掉，给一句诚实的提示更合适。
+        # 真实原因已经由 intent_router 打过完整堆栈，这里只补充业务上下文。
+        logger.exception("意图识别失败，本轮直接返回服务异常提示")
+        return Command(
+            update={
+                "active_workflow": "fallback",
+                "previous_workflow": previous_workflow,
+                "messages": [AIMessage(content="智能助手暂时开小差了，请稍后再试~")]
+            },
+            goto=END
+        )
 
     if isinstance(result, str):
         # 当前识别出的是寒暄，直接返回固定回复结果
