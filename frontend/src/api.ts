@@ -50,7 +50,7 @@ async function authorizedBusinessRequest<T>(
   });
   if (!response.ok) {
     const error = await response.json().catch(() => null);
-    throw new ApiError(error?.message ?? '璇锋眰澶辫触锛岃绋嶅悗閲嶈瘯', response.status);
+    throw new ApiError(error?.message ?? '请求失败，请稍后重试', response.status);
   }
   if (response.status === 204) {
     return undefined as T;
