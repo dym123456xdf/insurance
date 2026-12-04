@@ -1,8 +1,8 @@
 from decimal import Decimal
-from pydantic import BaseModel
+from app.common.schemas import BaseSchema
 
 
-class ProductResponse(BaseModel):
+class ProductResponse(BaseSchema):
     """保险产品响应结果"""
 
     # 产品 ID
