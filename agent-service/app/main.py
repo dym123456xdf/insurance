@@ -21,6 +21,7 @@ from fastapi import FastAPI
 from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
 from app.infra.database import check_database, close_database
+from app.modules.product.router import router as product_router
 
 # 日志先于业务模块初始化，保证启动阶段也能打出结构化日志
 configure_logging(settings.logging.level)
@@ -45,6 +46,9 @@ app = FastAPI(
     debug=settings.app.debug,
     lifespan=lifespan,
 )
+
+# 创建 app 后注册路由
+app.include_router(product_router)
 
 
 @app.get("/health", summary="健康检测接口")
