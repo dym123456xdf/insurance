@@ -1,7 +1,7 @@
 import { LockOutlined, UserOutlined } from '@ant-design/icons';
 import { Form, Input, Modal } from 'antd';
 
-import { DEFAULT_SESSION } from './auth';
+import { DEFAULT_CREDENTIALS, DEFAULT_SESSION } from './auth';
 import type { AuthSession } from './types';
 
 interface AuthModalProps {
@@ -40,7 +40,7 @@ export function AuthModal({
       </div>
       <Form<AuthFormValues>
         layout="vertical"
-        initialValues={{ username: 'heima', password: '123456' }}
+        initialValues={DEFAULT_CREDENTIALS}
         onFinish={submit}
         requiredMark={false}
       >

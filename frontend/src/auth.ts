@@ -1,13 +1,18 @@
 import type { AuthSession } from './types';
 
-const STORAGE_KEY = 'insurance-mall-auth-v2';
+const STORAGE_KEY = 'insurance-mall-auth-v3';
+
+export const DEFAULT_CREDENTIALS = {
+  username: '止小惜',
+  password: '123456',
+};
 
 export const DEFAULT_SESSION: AuthSession = {
   user: {
     id: 1,
-    username: 'heima',
-    email: 'heima@example.com',
-    displayName: '黑马-虎哥',
+    username: DEFAULT_CREDENTIALS.username,
+    email: 'zhixiaoxi@dym.com',
+    displayName: '止小惜',
   },
 };
 
