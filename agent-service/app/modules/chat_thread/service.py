@@ -52,13 +52,8 @@ class ChatThreadService:
             if not chat_thread:
                 # raise: 就是指扔出去一个异常，代码会立刻终止，结束运行，把异常扔给调用者
                 raise ChatThreadNotFound()
-            # 2.修改标题
-            chat_thread.title = title
-            # 3.刷新数据：flush 把变更同步给数据库，refresh 再回读最新值
-            await self.session.flush()
-            await self.session.refresh(chat_thread)
-            # 4.返回
-            return chat_thread
+            # 2.修改标题，并返回刷新后的最新数据
+            return await self.repository.update_title(chat_thread, title)
 
     # 查询指定会话的历史消息
     async def get_chat_history(self, user_id: int, thread_id: str):

@@ -33,6 +33,16 @@ class ChatThreadRepository:
     async def delete(self, chat_thread: ChatThread):
         await self.session.delete(chat_thread)
 
+    # 更新会话标题，并返回刷新后的最新对象
+    async def update_title(self, chat_thread: ChatThread, title: str) -> ChatThread:
+        # 1.修改标题
+        chat_thread.title = title
+        # 2.刷新数据：flush 把变更同步给数据库，refresh 再回读最新值
+        await self.session.flush()
+        await self.session.refresh(chat_thread)
+        # 3.返回最新对象
+        return chat_thread
+
     # 校验指定会话是否属于指定用户，查不到返回 None
     async def required_owner(self, user_id: int, id: str) -> ChatThread:
         return await self.session.scalar(
