@@ -9,7 +9,8 @@
 ├── agent-service/     # 后端 AI Agent 服务（FastAPI + LangGraph + LangChain + Milvus）
 │   ├── main.py        # 入口
 │   ├── pyproject.toml # 依赖与 uv 配置
-│   └── .env.example   # 环境变量样例（复制为 .env 后填入真实 Key）
+│   ├── .env.example   # 环境变量样例（复制为 .env 后填入真实 Key）
+│   └── notebooks/     # 学习笔记本（独立私有仓库，见下方说明）
 ├── frontend/          # 前端商城与客服页面（React + TypeScript + Vite + Ant Design）
 │   ├── src/           # 页面与组件
 │   └── .env.example   # 前端环境变量样例
@@ -67,3 +68,18 @@ npm run dev
 - `agent-service/.venv/`、`frontend/node_modules/`、`frontend/dist/` — 依赖与构建产物
 
 首次克隆后按上文 `cp` 命令生成即可。
+
+## 学习笔记本（独立私有仓库）
+
+`agent-service/notebooks/` 存放 day03–day10 的 LangChain / LangGraph / RAG / MCP 学习笔记本，
+**不包含在本仓库中**，而是维护在独立的私有仓库：
+
+<https://github.com/dym123456xdf/insurance-notebooks>
+
+克隆后如需使用笔记本，在本仓库根目录执行：
+
+```bash
+git clone https://github.com/dym123456xdf/insurance-notebooks.git agent-service/notebooks
+```
+
+该目录已在 `.gitignore` 中排除，因此主仓库的 `git status` 不会追踪它。
