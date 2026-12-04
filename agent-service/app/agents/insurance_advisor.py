@@ -1,8 +1,7 @@
 from langchain.agents import create_agent
-from langchain.chat_models import init_chat_model
 from langgraph.graph.state import CompiledStateGraph
 
-from app.core.config import settings
+from app.core.llm import build_chat_model
 from app.core.logging import get_logger
 from .tools import query_candidate_products, retrieve_insurance_clause
 
@@ -19,11 +18,7 @@ SYSTEM_PROMPT = """
 # agent在整个系统中，只初始化一次，
 async def init_insurance_advisor() -> CompiledStateGraph:
     # 1.初始化模型
-    model = init_chat_model(
-        model=settings.llm.chat_model,
-        api_key=settings.llm.api_key,
-        extra_body={"thinking": {"type": "disabled"}}
-    )
+    model = build_chat_model()
 
     # 2.创建Agent，绑定model、tools、Checkpointer
     agent = create_agent(

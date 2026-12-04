@@ -1,11 +1,10 @@
 import re
 from typing import Literal
 
-from langchain.chat_models import init_chat_model
 from langchain_core.messages import SystemMessage, HumanMessage
 
-from app.core.config import settings
 from app.core.exceptions import SystemException
+from app.core.llm import build_chat_model
 from app.core.logging import get_logger
 from .schemas import RouteResult
 logger = get_logger(__name__)
@@ -26,13 +25,13 @@ class IntentRouter:
 
     def __init__(self):
         # 初始化模型
-        model = init_chat_model(
-            "deepseek-v4-flash",
-            api_key=settings.llm.api_key,
-            extra_body = {"thinking": {"type": "disabled"}}
-        )
+        model = build_chat_model()
         # 给模型绑定结构化输出，让模型按照要求输出路由结果
-        self.route_model = model.with_structured_output(RouteResult).with_config({
+        # 注意：MiniMax 不支持 OpenAI 的 json_schema 响应格式，
+        # 必须用 function_calling（工具调用）的方式拿结构化结果
+        self.route_model = model.with_structured_output(
+            RouteResult, method="function_calling"
+        ).with_config({
             "tags": ["nostream"]
         })
 

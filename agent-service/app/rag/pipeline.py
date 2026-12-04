@@ -1,7 +1,6 @@
 from pathlib import Path
 from uuid import uuid4
 
-from langchain.chat_models import init_chat_model
 from langchain_core.documents import Document
 from langchain_milvus import Milvus
 from langchain_text_splitters import (
@@ -11,6 +10,7 @@ from langchain_text_splitters import (
 from mineru import MinerU
 
 from app.core.config import APP_ROOT, settings
+from app.core.llm import build_chat_model
 from app.infra.database import AsyncSessionFactory
 from app.modules.product.models import Product
 from app.rag.models import ParentChunk
@@ -36,12 +36,7 @@ class RAGPipeline:
         # 1.初始化文档解析工具
         self._mineru = MinerU(settings.rag.mineru_token)
 
-        self._model = init_chat_model(
-            settings.llm.chat_model,
-            api_key=settings.llm.api_key,
-            extra_body={"thinking": {"type": "disabled"}},
-            max_tokens=10000,
-        )
+        self._model = build_chat_model(max_tokens=10000)
 
         # 2.初始化文档切分工具
         self._markdown_splitter = MarkdownHeaderTextSplitter(

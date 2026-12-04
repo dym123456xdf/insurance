@@ -116,10 +116,19 @@ class DatabaseSettings(EnvSettings):
 
 
 class LLMSettings(EnvSettings):
-    """模型相关配置"""
+    """模型相关配置（MiniMax）
 
-    api_key: str = Field(alias="DEEPSEEK_API_KEY", default="")
-    chat_model: str = Field(alias="CHAT_MODEL", default="deepseek-chat")
+    MiniMax 提供 OpenAI 兼容接口，所以这里只需要三个东西：
+    - api_key：API 密钥
+    - base_url：接口地址（国内站 / 海外站二选一）
+    - chat_model：模型名
+    """
+
+    api_key: str = Field(alias="MINIMAX_API_KEY", default="")
+    # 国内站：https://api.minimax.chat/v1
+    # 海外站：https://api.minimaxi.com/v1
+    base_url: str = Field(alias="MINIMAX_BASE_URL", default="https://api.minimax.chat/v1")
+    chat_model: str = Field(alias="CHAT_MODEL", default="MiniMax-M3.1-Flash")
 
 
 class RAGSettings(EnvSettings):

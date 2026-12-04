@@ -1,10 +1,8 @@
-from langchain.chat_models import init_chat_model
 from langchain_core.messages import AIMessage, SystemMessage
-from langgraph.constants import START, END
 from langgraph.graph import StateGraph
 
-from app.core.config import settings
 from app.core.exceptions import SystemException
+from app.core.llm import build_chat_model
 from app.core.logging import get_logger
 from .schemas import InsuranceAgentState
 
@@ -33,11 +31,7 @@ MAX_COUNT = 2   # 最大闲聊轮次
 class ChitChatWorkflow:
 
     def __init__(self):
-        self.model = init_chat_model(
-            "deepseek-v4-flash",
-            api_key=settings.llm.api_key,
-            extra_body = {"thinking": {"type": "disabled"}}
-        )
+        self.model = build_chat_model()
 
 
     def chitchat(self, state: ChitchatState):
