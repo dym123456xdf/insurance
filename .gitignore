@@ -24,6 +24,9 @@ deploy/milvus/user.yaml
 .vscode/
 *.iml
 
+# ---------- Claude Code 本地设置（勿提交） ----------
+.claude/settings.local.json
+
 # ---------- 系统文件 ----------
 .DS_Store
 Thumbs.db
