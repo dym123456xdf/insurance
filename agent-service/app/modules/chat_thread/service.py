@@ -10,10 +10,12 @@ from .models import ChatThread
 from .schemas import ChatHistoryResponse, ChatMessageResponse
 
 class ChatThreadService:
+    """业务层：会话的增删改查 + 历史消息查询"""
 
     def __init__(self, session: AsyncSession, agent: CompiledStateGraph):
         self.session = session
         self.repository = ChatThreadRepository(session)
+        # LangGraph 编译后的图，用于读写会话状态（历史消息存在 checkpointer 里）
         self.agent = agent
 
     async def add(self, user_id: int , title: str) -> ChatThread:
@@ -27,6 +29,7 @@ class ChatThreadService:
             return chat_thread
 
     async def list_by_user(self, user_id: int):
+        # 查询当前用户的所有会话
         return await self.repository.list_by_user_id(user_id)
 
     async def remove(self, user_id: int, id: str):
@@ -49,7 +52,7 @@ class ChatThreadService:
                 raise ChatThreadNotFound()
             # 2.修改标题
             chat_thread.title = title
-            # 3.刷新数据
+            # 3.刷新数据：flush 把变更同步给数据库，refresh 再回读最新值
             await self.session.flush()
             await self.session.refresh(chat_thread)
             # 4.返回
@@ -61,7 +64,7 @@ class ChatThreadService:
         if not chat_thread:
             # raise: 就是指扔出去一个异常，代码会立刻终止，结束运行，把异常扔给调用者
             raise ChatThreadNotFound()
-        # 2.查询会话历史
+        # 2.查询会话历史：按 thread_id 从 checkpointer 里取出状态快照
         config = {"configurable": {"thread_id": thread_id}}
         state_snapshot = await self.agent.aget_state(config)
 
@@ -74,8 +77,10 @@ class ChatThreadService:
             elif isinstance(message, AIMessage):
                 role = "assistant"
             else:
+                # 工具消息、系统消息等不返回给前端
                 continue
 
+            # 空内容（如空的 tool 消息）跳过
             if message.text:
                 messages.append(ChatMessageResponse(role=role, content=message.text))
 
