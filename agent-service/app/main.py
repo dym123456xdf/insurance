@@ -21,6 +21,7 @@ from fastapi import FastAPI
 from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
 from app.infra.database import check_database, close_database
+from app.modules.chat_thread.router import router as chat_thread_router
 from app.modules.product.router import router as product_router
 
 # 日志先于业务模块初始化，保证启动阶段也能打出结构化日志
@@ -47,14 +48,17 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# 创建 app 后注册路由
-app.include_router(product_router)
+# 创建 app 后统一注册路由：新增模块只需往这里加一行
+for business_router in (product_router, chat_thread_router):
+    app.include_router(business_router)
 
 
-@app.get("/health", summary="健康检测接口")
+@app.get("/health", summary="健康检测接口", tags=["系统"])
 async def health_check() -> dict[str, str]:
     """存活探针：仅表示进程正常，不校验数据库。"""
-    logger.info("执行健康检查")
+    # 用 debug 级别：健康探针是高频调用（K8s 默认每 10s 一次），
+    # 打 INFO 会把日志刷满，真正的业务异常反而被淹没
+    logger.debug("执行健康检查")
     return {"status": "ok"}
 
 
