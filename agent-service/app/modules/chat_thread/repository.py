@@ -10,12 +10,12 @@ class ChatThreadRepository:
     def __init__(self, session:AsyncSession):
         self.session = session
 
+    # 加入会话（真正的 INSERT 由事务提交时触发）
     async def add(self, chat_thread: ChatThread):
-        # 加入会话（真正的 INSERT 由事务提交时触发）
         self.session.add(chat_thread)
 
+    # 根据user_id查询会话，按最近更新排序
     async def list_by_user_id(self, user_id: int):
-        # 1.根据user_id查询会话
         threads = await self.session.scalars(
             # SELECT * FROM chat_threads WHERE user_id = 1 ORDER BY update_at DESC
             select(ChatThread)
@@ -26,16 +26,15 @@ class ChatThreadRepository:
                 ChatThread.created_at.desc()
             )
         )
-        # 2.返回列表
+        # 返回列表
         return threads.all()
 
+    # 删除会话
     async def delete(self, chat_thread: ChatThread):
-        # 删除会话
         await self.session.delete(chat_thread)
 
+    # 校验指定会话是否属于指定用户，查不到返回 None
     async def required_owner(self, user_id: int, id: str) -> ChatThread:
-        """校验指定会话是否属于指定用户，查不到返回 None"""
-
         return await self.session.scalar(
             # SELECT * FROM chat_threads WHERE user_id = 1 AND id = '32'
             select(ChatThread)

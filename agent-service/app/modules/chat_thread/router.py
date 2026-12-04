@@ -27,8 +27,6 @@ async def create_chat_thread(
     user_id: Annotated[int, Header(alias="x-user-id")],
     service: ChatThreadService = Depends(get_service),
 ):
-    """创建会话"""
-
     return await service.add(user_id, request.title)
 
 
@@ -38,8 +36,6 @@ async def list_by_user(
     user_id: Annotated[int, Header(alias="x-user-id")],
     service: ChatThreadService = Depends(get_service),
 ):
-    """查询会话列表"""
-
     return await service.list_by_user(user_id)
 
 
@@ -50,8 +46,6 @@ async def remove(
     user_id: Annotated[int, Header(alias="x-user-id")],
     service: ChatThreadService = Depends(get_service),
 ):
-    """删除会话"""
-
     await service.remove(user_id, thread_id)
 
 
@@ -63,17 +57,13 @@ async def rename(
     user_id: Annotated[int, Header(alias="x-user-id")],
     service: ChatThreadService = Depends(get_service),
 ):
-    """重命名会话"""
-
     return await service.rename(user_id, thread_id, request.title)
 
 # 查询会话历史消息，GET /api/v1/chat-threads/{thread_id}/messages
 @router.get("/{thread_id}/messages", response_model=ChatHistoryResponse)
-async def rename(
+async def get_messages(
     thread_id: str,
     user_id: Annotated[int, Header(alias="x-user-id")],
     service: ChatThreadService = Depends(get_service),
 ):
-    """查询当前用户的指定会话"""
-
     return await service.get_chat_history(user_id, thread_id)

@@ -18,8 +18,8 @@ class ChatThreadService:
         # LangGraph 编译后的图，用于读写会话状态（历史消息存在 checkpointer 里）
         self.agent = agent
 
+    # 用上下文管理，开启事务，运行完成，自动commit，出现异常，自动rollback
     async def add(self, user_id: int , title: str) -> ChatThread:
-        # 用上下文管理，开启事务，运行完成，自动commit，出现异常，自动rollback
         async with self.session.begin():
             # 创建对象，对象 映射 到数据库 一条数据
             chat_thread = ChatThread(user_id = user_id, title = title)
@@ -28,10 +28,11 @@ class ChatThreadService:
 
             return chat_thread
 
+    # 查询当前用户的所有会话
     async def list_by_user(self, user_id: int):
-        # 查询当前用户的所有会话
         return await self.repository.list_by_user_id(user_id)
 
+    # 删除会话，同时删除该会话的历史消息
     async def remove(self, user_id: int, id: str):
         async with self.session.begin():
             # 1.查询会话，校验会话是否属于当前用户
@@ -43,6 +44,7 @@ class ChatThreadService:
             # 3.删除会话
             await self.repository.delete(chat_thread)
 
+    # 重命名会话标题
     async def rename(self, user_id: int , id: str, title: str):
         async with self.session.begin():
             # 1.查询会话，校验会话是否属于当前用户
@@ -58,6 +60,7 @@ class ChatThreadService:
             # 4.返回
             return chat_thread
 
+    # 查询指定会话的历史消息
     async def get_chat_history(self, user_id: int, thread_id: str):
         # 1.校验当前会话是否属于当前用户
         chat_thread = await self.repository.required_owner(user_id, thread_id)
