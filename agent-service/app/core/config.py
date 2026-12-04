@@ -98,12 +98,37 @@ class DatabaseSettings(EnvSettings):
         # 用 pydantic 做一次校验，保证拼出来的串一定是合法 DSN
         return PostgresDsn(raw).encoded_string()
 
+    @computed_field
+    @property
+    def checkpoint_url(self) -> str:
+        """psycopg 连接串，供 Checkpointer 专用连接池使用。
+
+        与 `url` 的区别只有驱动前缀：SQLAlchemy 用 `postgresql+asyncpg://`，
+        psycopg 只认 `postgresql://`，两者不能混用，所以这里单独拼一份，
+        不去改动 `url` 本身。
+        """
+        raw = (
+            f"postgresql://"
+            f"{quote(self.user, safe='')}:{quote(self.password, safe='')}"
+            f"@{self.host}:{self.port}/{quote(self.name, safe='')}"
+        )
+        return PostgresDsn(raw).encoded_string()
+
 
 class LLMSettings(EnvSettings):
     """模型相关配置"""
 
     api_key: str = Field(alias="DEEPSEEK_API_KEY", default="")
     chat_model: str = Field(alias="CHAT_MODEL", default="deepseek-chat")
+
+
+class RAGSettings(EnvSettings):
+    """检索增强（RAG）相关配置"""
+
+    # Milvus 向量库地址
+    milvus_url: str = Field(alias="MILVUS_URL", default="http://localhost:19530")
+    # MinerU 文档解析服务的 token
+    mineru_token: str = Field(alias="MINERU_TOKEN", default="")
 
 
 class LoggingSettings(EnvSettings):
@@ -118,6 +143,7 @@ class Settings(EnvSettings):
     app: AppSettings = Field(default_factory=AppSettings)
     db: DatabaseSettings = Field(default_factory=DatabaseSettings)
     llm: LLMSettings = Field(default_factory=LLMSettings)
+    rag: RAGSettings = Field(default_factory=RAGSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
 
 

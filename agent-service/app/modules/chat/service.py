@@ -5,7 +5,7 @@ from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.chat_thread.repository import ChatThreadRepository
-from app.modules.chat_thread.exceptions import ChatThreadNotFound
+from app.modules.chat_thread.exceptions import ChatThreadNotFoundError
 from .schema import ChatRequest
 
 
@@ -22,7 +22,7 @@ class ChatService:
         chat_thread = await self.repository.required_owner(user_id, request.thread_id)
         if not chat_thread:
             # 指定会话不属于当前用户
-            raise ChatThreadNotFound()
+            raise ChatThreadNotFoundError()
 
         # 2.组织消息
         _input = {"messages": [HumanMessage(request.message)]}
