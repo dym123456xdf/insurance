@@ -18,11 +18,14 @@
 from __future__ import annotations
 
 from contextlib import AsyncExitStack, asynccontextmanager
+from http.client import responses as HTTP_STATUS_PHRASES
 from typing import AsyncIterator
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
 
 from app.core.config import settings
 from app.core.exceptions import BusinessException, SystemException
@@ -39,6 +42,25 @@ CORS_ORIGINS = [
     "http://127.0.0.1:5173",
 ]
 
+# 统一契约里的错误码
+HTTP_ERROR_CODE = "HTTP_ERROR"
+VALIDATION_ERROR_CODE = "VALIDATION_ERROR"
+
+# HTTP 状态码 -> 可直接展示给用户的中文文案
+# 只收录前端真正会遇到的几类，其余走兜底文案
+HTTP_STATUS_MESSAGES: dict[int, str] = {
+    401: "未登录或登录已过期",
+    403: "没有访问权限",
+    404: "请求的接口不存在",
+    405: "请求方法不被允许",
+}
+
+# 未命中状态码映射时的统一兜底文案（不透出英文原文）
+HTTP_ERROR_FALLBACK_MESSAGE = "请求失败，请稍后重试"
+
+# 参数校验失败的统一文案（字段级英文详情只进服务端日志）
+VALIDATION_ERROR_MESSAGE = "请求参数不合法"
+
 
 def _error_response(exc: BusinessException | SystemException) -> JSONResponse:
     """统一的错误响应体：{"code": ..., "message": ...}。
@@ -53,6 +75,24 @@ def _error_response(exc: BusinessException | SystemException) -> JSONResponse:
             "message": exc.message,  # 错误消息，error_message
         },
     )
+
+
+def _http_exception_message(exc: HTTPException) -> str:
+    """把 HTTP 异常翻译成可直接展示给用户的中文文案。
+
+    取文案的优先级：
+    1. 业务代码主动写的 detail —— 那是"已经想好怎么给用户看"的话，直接用；
+    2. 状态码映射表 —— 框架自己抛的那几类（404 / 405 / 401 / 403）；
+    3. 统一兜底文案。
+
+    注意：Starlette 在 detail 为空时会自动填上英文短语（"Not Found" / "Method Not Allowed"），
+    那不是业务代码写的文案，要识别出来，否则英文原文就透到中文界面上了。
+    """
+    detail = exc.detail
+    default_phrase = HTTP_STATUS_PHRASES.get(exc.status_code, "")
+    if isinstance(detail, str) and detail.strip() and detail != default_phrase:
+        return detail
+    return HTTP_STATUS_MESSAGES.get(exc.status_code, HTTP_ERROR_FALLBACK_MESSAGE)
 
 
 @asynccontextmanager
@@ -164,8 +204,6 @@ def create_app() -> FastAPI:
     # 兜底：任何没被上面两类接住的异常（代码 bug、第三方库炸了……），
     # 都统一收敛成规范错误响应，不再把 traceback 发到浏览器。
     # 真实原因（含完整堆栈）写进服务端日志，客户端只拿到干净的结构化错误。
-    # 注意 FastAPI 自带的 HTTPException(404/405)、RequestValidationError(422)
-    # 由内层 ExceptionMiddleware 各自处理，走不到这里，行为不受影响。
     @app.exception_handler(Exception)
     async def handle_unexpected_error(
         request: Request, exc: Exception
@@ -176,6 +214,53 @@ def create_app() -> FastAPI:
             content={
                 "code": "INTERNAL_ERROR",
                 "message": "服务器内部错误，请稍后重试",
+            },
+        )
+
+    # HTTP 异常（404 路由不存在、405 方法不允许、401 未授权……）：
+    # FastAPI 默认返回 {"detail": "Not Found"} 这种结构，和上面的统一契约对不上，
+    # 前端就得在两种形态之间来回兼容。这里翻译成 {"code", "message"}，
+    # HTTP 状态码保持原样（前端按 401 判断登录态的逻辑不受影响）。
+    @app.exception_handler(HTTPException)
+    async def handle_http_exception(
+        request: Request, exc: HTTPException
+    ) -> JSONResponse:
+        message = _http_exception_message(exc)
+        logger.warning(
+            "处理HTTP异常",
+            path=request.url.path,
+            status_code=exc.status_code,
+            message=message,
+        )
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "code": HTTP_ERROR_CODE,
+                "message": message,
+            },
+            # 405 的 Allow 头之类的附加信息要原样带回去
+            headers=exc.headers,
+        )
+
+    # 请求参数校验失败（422）：
+    # FastAPI 默认返回字段级英文错误列表（"Input should be a valid integer"……），
+    # 对终端用户没有意义，还会把内部结构暴露出去。
+    # 改为统一中文文案，字段级详情只写进服务端日志，排查问题照样能查。
+    @app.exception_handler(RequestValidationError)
+    async def handle_validation_error(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        logger.warning(
+            "请求参数校验失败",
+            path=request.url.path,
+            method=request.method,
+            errors=exc.errors(),
+        )
+        return JSONResponse(
+            status_code=422,
+            content={
+                "code": VALIDATION_ERROR_CODE,
+                "message": VALIDATION_ERROR_MESSAGE,
             },
         )
 

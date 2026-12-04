@@ -4,7 +4,9 @@ from langchain_core.messages import HumanMessage, AIMessage
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import SystemException
 from app.core.logging import get_logger
+from app.infra.errors import INFRASTRUCTURE_ERRORS
 
 from .exceptions import ChatThreadNotFoundException
 from .repository import ChatThreadRepository
@@ -68,7 +70,15 @@ class ChatThreadService:
             # 1.查询会话，校验会话是否属于当前用户
             chat_thread = await self._require_owned_thread(user_id, id)
             # 2.删除会话的历史消息（State的所有的快照）
-            await self.agent.checkpointer.adelete_thread(id)
+            #    checkpointer 用的是 psycopg 连接池，不走 SQLAlchemy，
+            #    所以 get_session 里的收敛兜不住这里的失败。
+            #    历史消息存储不可用 = "依赖挂了"，要在调用点显式收敛成系统异常（503），
+            #    否则会漏到全局兜底变成 500，对前端和监控来说两回事。
+            try:
+                await self.agent.checkpointer.adelete_thread(id)
+            except INFRASTRUCTURE_ERRORS as e:
+                logger.exception("删除会话历史消息失败", thread_id=id)
+                raise SystemException(cause=e) from e
             # 3.删除会话
             await self.repository.delete(chat_thread)
 

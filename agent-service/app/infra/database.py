@@ -2,7 +2,6 @@
 
 from collections.abc import AsyncGenerator
 from sqlalchemy import text
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -13,6 +12,7 @@ from sqlalchemy.ext.asyncio import (
 from app.core.config import settings
 from app.core.exceptions import SystemException
 from app.core.logging import get_logger
+from app.infra.errors import INFRASTRUCTURE_ERRORS
 
 logger = get_logger(__name__)
 
@@ -42,21 +42,25 @@ AsyncSessionFactory = async_sessionmaker(
 async def get_session() -> AsyncGenerator[AsyncSession, None]:
     """ 为每个 FastAPI 请求创建独立的 AsyncSession，适用于依赖注入。
 
-    这里顺带做一层"数据库异常 → 系统异常"的收敛：
+    这里顺带做一层"基础设施异常 → 系统异常"的收敛：
     FastAPI 的依赖注入在 yield 之后，路由函数里抛出的异常会被抛回这个生成器，
-    所以在 yield 外包一层 try/except，就能把本次请求里所有数据库层面的失败
+    所以在 yield 外包一层 try/except，就能把本次请求里所有依赖层面的失败
     （查询报错、提交失败、连接池耗尽、DB 宕机……）统一收敛成 SystemException。
     对前端来说它们是同一件事：服务暂时不可用，不是用户的错。
 
-    只捕获 SQLAlchemyError——它代表"数据库出错了"。
-    业务异常(BusinessException)、系统异常(SystemException) 本身就不是数据库错误；
-    代码 bug(TypeError 之类)也不该被翻译成"服务暂时不可用"，
+    捕获范围是 app.infra.errors 里的"基础设施类异常"清单，不是 SQLAlchemyError 一家：
+    数据库只是依赖之一，socket 层连接失败、asyncio 超时同样是"依赖挂了"，
+    它们的语义和数据库失败完全一样，不该以 500 暴露。
+
+    刻意**不**捕获 Exception：
+    业务异常(BusinessException)、系统异常(SystemException) 本身就不是依赖故障；
+    代码 bug(TypeError 之类)更不该被翻译成"服务暂时不可用"，
     它们各自有各自的处理路径，交给上层的兜底 handler。
     """
     async with AsyncSessionFactory() as session:
         try:
             yield session  # 请求结束自动关闭 session 并归还连接
-        except SQLAlchemyError as e:
+        except INFRASTRUCTURE_ERRORS as e:
             logger.exception("数据库操作失败")
             raise SystemException(cause=e) from e
 
