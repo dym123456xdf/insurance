@@ -65,6 +65,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
         try:
             yield
+
         finally:
             # 收到关闭信号后先打日志，随后栈退出时按逆序释放资源
             logger.info("应用关闭中")
