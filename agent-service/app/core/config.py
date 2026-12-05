@@ -80,23 +80,27 @@ class DatabaseSettings(EnvSettings):
     #   否则连接频繁重建，把数据库连接开销白白放大。
     pool_recycle: int = Field(alias="DB_POOL_RECYCLE", default=1800)
 
-    @computed_field
-    @property
-    def url(self) -> str:
-        """SQLAlchemy asyncpg 连接串。
+    def _build_dsn(self, driver: str) -> str:
+        """按指定驱动前缀拼接 Postgres DSN。
 
-        注意两点：
+        公共部分统一在这里处理，两个连接串只有驱动前缀不同：
         1. 必须带库名（path），否则 DB_USER 与 DB_NAME 不同时会连到错误的库；
         2. 用户名/密码必须做 percent-encoding，否则密码里出现 @ : / & 等字符时
-           URL 会被解析错（PostgresDsn.build 对 ':' '/' 直接抛 ValidationError）。
+           URL 会被解析错（PostgresDsn.build 对 ':' '/' 直接抛 ValidationError）；
+        3. 用 pydantic 做一次校验，保证拼出来的串一定是合法 DSN。
         """
         raw = (
-            f"postgresql+asyncpg://"
+            f"{driver}://"
             f"{quote(self.user, safe='')}:{quote(self.password, safe='')}"
             f"@{self.host}:{self.port}/{quote(self.name, safe='')}"
         )
-        # 用 pydantic 做一次校验，保证拼出来的串一定是合法 DSN
         return PostgresDsn(raw).encoded_string()
+
+    @computed_field
+    @property
+    def url(self) -> str:
+        """SQLAlchemy asyncpg 连接串。"""
+        return self._build_dsn("postgresql+asyncpg")
 
     @computed_field
     @property
@@ -107,12 +111,7 @@ class DatabaseSettings(EnvSettings):
         psycopg 只认 `postgresql://`，两者不能混用，所以这里单独拼一份，
         不去改动 `url` 本身。
         """
-        raw = (
-            f"postgresql://"
-            f"{quote(self.user, safe='')}:{quote(self.password, safe='')}"
-            f"@{self.host}:{self.port}/{quote(self.name, safe='')}"
-        )
-        return PostgresDsn(raw).encoded_string()
+        return self._build_dsn("postgresql")
 
 
 class LLMSettings(EnvSettings):
