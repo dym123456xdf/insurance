@@ -1,7 +1,7 @@
 from langchain.agents import create_agent
 from langgraph.graph.state import CompiledStateGraph
 
-from app.core.llm import build_chat_model
+from app.infra.llm import build_chat_model
 from app.core.logging import get_logger
 from .tools import query_candidate_products, retrieve_insurance_clause
 

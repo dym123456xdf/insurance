@@ -33,7 +33,9 @@
 - 新增 `app/modules/routers.py`：路由聚合表 `ROUTERS`，`main.py` 遍历注册——新增业务模块只改这一个文件。
 - 拆出 `app/cli.py`：本地启动入口（`python -m app.cli`），负责 uvicorn 启动参数（host / port / Windows 事件循环兼容）。
 - `app/main.py` 收敛为组装根：只保留 `create_app()`（创建 app → 装 CORS → 注册异常处理器 → 注册路由）与 `app = create_app()`，文件规模从 290 行降到 60 行左右。
-- **`app/core` 零新增**：config / logging / exceptions / llm 已经把「最底层基础能力」占全，本次拆出的四件事分别属于公共层（错误契约与异常适配）、装配层（资源编排）、业务层（健康检查）。
+- **`app/core` 移出 `llm.py`**：审查分层时发现 `core/llm.py`（封装 langchain_openai 的 MiniMax 兼容客户端）不符合 core 的判据——core 是「**所有层都要用**」的最底层能力，而它只被 `agents`（3 处）与 `rag`（1 处）使用，infra / modules / common 都不碰。按项目既有规则（`infra/errors.py` 的注释已明确「依赖具体库的适配放 infra，放 core 会破坏分层」），它应与 `infra/checkpointer.py`（封装 langgraph-checkpoint-postgres）同属 infra。本次一并移到 `app/infra/llm.py`。
+- **顺带收口同一类分裂**：embedding 模型的构造原本硬编码在 `app/rag/__init__.py`（`OllamaEmbeddings(model="qwen3-embedding:0.6b", dimensions=1024)`），与 `build_chat_model` 是同一类事情却散在两处。一并收编为 `app/infra/llm.py` 的 `build_embedding_model()`，模型名与维度进 `RAGSettings`（**默认值与现状完全一致**）。
+- 移走后 `app/core` 只剩 `config.py` / `logging.py` / `exceptions.py` 三个文件——**零内部包依赖、零第三方 AI SDK 依赖**，是名副其实的最底层叶子。
 - 清理死配置：删除 `AppSettings.debug` 字段（定义了却从未被使用，且默认值 `True` 与 `main.py` 里硬编码的 `debug=False` 相互矛盾，容易被误用来打开 FastAPI debug 模式导致 traceback 外泄）。
 - 修正 `README.md` 中的启动命令：`uvicorn main:app` → `uvicorn app.main:app`（当前路径写错了，入口实际在 `app/main.py`）。
 
@@ -62,7 +64,10 @@
   - `agent-service/app/cli.py`
 - **代码**（修改）：
   - `agent-service/app/main.py` —— 瘦身为组装根。
-  - `agent-service/app/core/config.py` —— 删除死字段 `AppSettings.debug`；新增 `AppSettings.cors_origins`（对应环境变量 `CORS_ORIGINS`）。
+  - `agent-service/app/core/config.py` —— 删除死字段 `AppSettings.debug`；新增 `AppSettings.cors_origins`（对应环境变量 `CORS_ORIGINS`）；`RAGSettings` 新增 `embedding_model` / `embedding_dimensions`（默认值与现状一致）。
+  - `agent-service/app/core/llm.py` → **`agent-service/app/infra/llm.py`** —— 归位到 infra，并新增 `build_embedding_model()`。
+  - `agent-service/app/agents/intent_router.py`、`app/agents/chitchat.py`、`app/agents/insurance_advisor.py`、`app/rag/pipeline.py` —— import 路径由 `app.core.llm` 改为 `app.infra.llm`。
+  - `agent-service/app/rag/__init__.py` —— embedding 构造改为调用 `build_embedding_model()`（构造时机不变，仍在模块 import 期）。
   - `agent-service/.env.example` —— 补充 `CORS_ORIGINS` 样例。
   - `README.md` —— 修正后端启动命令。
 - **API**：无任何变化（路径、状态码、响应体、错误码全部不变）。

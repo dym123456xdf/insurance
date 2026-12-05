@@ -1,14 +1,11 @@
-from langchain_ollama import OllamaEmbeddings
 from langchain_milvus import Milvus, BM25BuiltInFunction
 from app.core.config import settings
+from app.infra.llm import build_embedding_model
 from app.rag.pipeline import RAGPipeline
 from app.rag.retriever import ParentChunkRetriever
 
 # 1.初始化向量模型
-embeddings = OllamaEmbeddings(
-    model="qwen3-embedding:0.6b",  # 性价比高的模型
-    dimensions=1024  # 可选：减少维度以节省存储
-)
+embeddings = build_embedding_model()
 
 # 2、初始化 VectorStore，会自动创建Collection
 vector_store = Milvus(

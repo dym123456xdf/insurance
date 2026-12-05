@@ -162,6 +162,10 @@ class RAGSettings(EnvSettings):
     milvus_url: str = Field(alias="MILVUS_URL", default="http://localhost:19530")
     # MinerU 文档解析服务的 token
     mineru_token: str = Field(alias="MINERU_TOKEN", default="")
+    # embedding 模型（本地 Ollama 部署）
+    # 注意：维度一旦改了就必须重建 Milvus collection，否则向量维度对不上
+    embedding_model: str = Field(alias="EMBEDDING_MODEL", default="qwen3-embedding:0.6b")
+    embedding_dimensions: int = Field(alias="EMBEDDING_DIMENSIONS", default=1024)
 
 
 class LoggingSettings(EnvSettings):

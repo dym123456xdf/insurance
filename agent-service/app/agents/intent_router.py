@@ -4,7 +4,7 @@ from typing import Literal
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from app.core.exceptions import SystemException
-from app.core.llm import build_chat_model
+from app.infra.llm import build_chat_model
 from app.core.logging import get_logger
 from .schemas import RouteResult
 logger = get_logger(__name__)

@@ -27,14 +27,16 @@ app/（根）     装配层：main(组装) / lifecycle(资源) / cli(启动)
 
 | 包 | 定位 | 判据 | 当前内容 |
 | --- | --- | --- | --- |
-| `app/core` | **最底层的基础能力** | 「所有层都要用、且**不依赖任何项目内部包**」 | `config.py`、`logging.py`、`exceptions.py`、`llm.py` |
+| `app/core` | **最底层的基础能力** | 「所有层都要用、且**不依赖任何项目内部包**」 | `config.py`、`logging.py`、`exceptions.py`（本次移出 `llm.py`） |
 | `app/common` | **core 之上的公共层**（接口层契约与基类） | 「跨业务模块复用、面向接口契约的公共组件」 | `models.py`（Base / CreateAtMixin / UpdateAtMixin）、`schemas.py`（BaseSchema / PageResult） |
-| `app/infra` | 具体依赖的封装 | 「封装某个第三方库，一个库一个文件」 | `database.py`、`checkpointer.py`、`errors.py` |
+| `app/infra` | 具体依赖的封装 | 「封装某个第三方库，一个库一个文件」 | `database.py`、`checkpointer.py`、`errors.py`（本次新增 `llm.py`） |
 | `app/agents` / `app/rag` | 领域能力 | 「AI 编排」与「检索增强」 | — |
 | `app/modules` | **业务逻辑** | 「对外提供业务接口」 | `chat` / `chat_thread` / `product` |
 | `app/`（根） | **应用装配层** | 「依赖所有层，负责把它们拼起来」 | `main.py`（组装根） |
 
 **现状与目标的一处偏差**：当前 `app/common/*` 并不 import 任何项目内部包，实际是 `core` 的**并列叶子**，而不是「core 之上」。本次变更新增 `common/exception_handlers.py`（import `core.exceptions` / `core.logging`）后，`common → core` 这条依赖链才真正成立，与分层定义对齐。
+
+**另一处偏差：`core/llm.py`**。它封装的是 `langchain_openai` 的 `ChatOpenAI` + MiniMax 的 OpenAI 兼容协议——按上表判据，它属于 `infra`（「封装某个第三方库」）而非 `core`（「所有层都要用」）。项目自己的 `infra/errors.py` 已经确立了这条先例（"core 层不该反向依赖这些具体库，放到 core 会破坏分层"），且 `infra/checkpointer.py`（封装 langgraph-checkpoint-postgres）与它是完全同质的适配壳。本次一并归位，详见 D9。
 
 **三条必须守住的约束**（本次重构不得破坏）：
 
@@ -50,7 +52,7 @@ app/（根）     装配层：main(组装) / lifecycle(资源) / cli(启动)
 - 每个被抽出的模块有**单一且可命名**的职责，且**依赖方向单一**：被抽出的模块不反向依赖 `app.main`。
 - 抽出后的「纯逻辑」（错误响应体构造、状态码文案映射）**不依赖 FastAPI**，可被单元测试直接调用。
 - 保持**行为等价**：接口路径、状态码、响应体、错误码、日志语义、启动/关闭顺序全部不变。
-- 保持**分层不倒挂**：`core` 继续不 import 任何项目内部包；`common` 只依赖 `core`；应用装配层（`app/` 根）负责依赖 infra / agents / rag。
+- 保持**分层不倒挂**：`core` 继续不 import 任何项目内部包；`common` 只依赖 `core`；第三方 SDK 适配一律在 `infra`（本次把 `core/llm.py` 归位过去）；应用装配层（`app/` 根）负责依赖 infra / agents / rag。
 
 **Non-Goals:**
 
@@ -58,8 +60,9 @@ app/（根）     装配层：main(组装) / lifecycle(资源) / cli(启动)
 - 不引入依赖注入框架（`Depends` 之外的 DI 容器）、不引入插件注册表、不做多应用/多租户改造。
 - 不做目录结构的整体大改（`app/modules/*` 的业务分层、`app/infra` 的分层都不动）。
 - 不给业务模块（chat / chat_thread / product）做重构。
-- 不改 `app/core`（最底层基础能力）与 `app/infra`（第三方库封装）的既有语义——`core` 本次零新增。
+- 不改 `app/core`（最底层基础能力）的既有语义——本次只**移出** `llm.py`，不新增、不改写 config / logging / exceptions 三个文件的行为。
 - 不把业务逻辑下沉到 `common`：公共层只放「跨业务复用的接口层契约与机制」。
+- 不改造 `app/infra` 既有三个文件的实现（database / checkpointer / errors），只**新增** `llm.py`。
 - 不追求测试覆盖率指标；本次只要求纯函数部分有单测。
 
 ## Decisions
@@ -151,10 +154,33 @@ if __name__ == "__main__":
 
 **备选方案**：不引入任何测试依赖，全部手工验证。**代价**：文案映射这类「分支多、错了不易发现」的逻辑没有回归网。**不采纳**，但如果评审认为不应该为一次重构引入测试框架，**唯一需要删除的是本条对应的 task**，其余任务不受影响。
 
+### D9. `core/llm.py` 归位到 `infra/llm.py`，并收编 embedding 构造
+
+**决策**：`app/core/llm.py` → `app/infra/llm.py`；同时把散落在 `app/rag/__init__.py` 的 embedding 构造收编为同文件的 `build_embedding_model()`。
+
+**理由（三条）**：
+
+1. **按项目自己的 infra 判据**：infra = 「封装某个第三方库，一个库一个文件」。`llm.py` 封装的是 `langchain_openai` 的 `ChatOpenAI` + MiniMax 的 OpenAI 兼容协议；`infra/checkpointer.py` 封装 `langgraph-checkpoint-postgres` + psycopg 连接池——两者是完全同质的「AI 生态第三方 SDK 适配壳」，却分处两个包。
+2. **core 的判据它不满足**：core = 「所有层都要用」。`build_chat_model` 的调用方只有 `agents`（intent_router / chitchat / insurance_advisor）与 `rag`（pipeline）——infra、modules、common 都不碰模型客户端。`core` 里另外三个文件（config / logging / exceptions）全部满足「所有层都要用」，只有它是个例外。
+3. **项目已有先例**：`infra/errors.py` 的模块注释明确写着"core 层不该反向依赖这些具体库，放到 core 会破坏分层"——同一条规则对 `llm.py` 同样成立。
+
+**收益**：移走后 `app/core` 只剩 `config.py` / `logging.py` / `exceptions.py`，三者**零内部包依赖、零第三方 AI SDK 依赖**——是名副其实的最底层叶子。`app/infra` 则收齐了四个第三方封装：`database`（SQLAlchemy+asyncpg）、`checkpointer`（psycopg+langgraph）、`errors`（基础设施异常分类）、`llm`（langchain_openai+MiniMax）。
+
+**顺带收口 embedding**：embedding 构造原本硬编码在 `app/rag/__init__.py`（`OllamaEmbeddings(model="qwen3-embedding:0.6b", dimensions=1024)`），与 `build_chat_model` 属同一类事情却散在两处。收编后模型名与维度进 `RAGSettings`（`EMBEDDING_MODEL` / `EMBEDDING_DIMENSIONS`），**默认值与现状完全一致**，行为等价。
+
+**备选方案**：
+- *留在 core，把 core 的语义改成「基础能力（含 AI 客户端）」* → **不采纳**。这会让 core 变成杂物袋，并且让「core 里放什么」的判据从"所有层都要用"退化成"看起来像底层"。
+- *新建 `app/llm/` 专门包* → **不采纳**。23 行代码不值得一个包，而且它就是 infra 的语义。
+- *移进 `app/agents/`* → **不采纳**。`rag` 也要用它，会造成 `rag → agents` 的反向依赖（agents 是编排层，rag 是被编排的资源层）。
+
+**依赖方向校验**：移位后新增的依赖边是 `agents → infra.llm` 与 `rag → infra.llm`——两者都在 infra 之上，方向正确、无环。`infra.llm → core.config` 沿用既有 `infra → core` 方向。
+
 ## Risks / Trade-offs
 
 - **[重构漂移：handler 的注册顺序或响应体发生细微变化]** → 缓解：把 5 个 handler 的实现**原样搬运**（只改 import 路径与闭包→模块级函数），并在任务清单里逐条列出「行为等价核对项」（状态码、响应体字段、日志级别与文案）；纯函数部分用单测锁死。
-- **[新模块放错层，破坏既有分层]** → 缓解：任务里加机器可查的分层断言——① `grep -rn "from app\." agent-service/app/core/` 无匹配（core 是叶子）；② `grep -rn "from app\.\(infra\|agents\|rag\|modules\)" agent-service/app/common/` 无匹配（公共层不得反向依赖业务与基础设施）；③ `app/lifecycle.py` 之外的装配层文件不得 import `app.modules` 以外的业务代码。
+- **[新模块放错层，破坏既有分层]** → 缓解：任务里加机器可查的分层断言——① `grep -rn "from app\." agent-service/app/core/` 无匹配（core 是叶子，移出 `llm.py` 后连内部包引用都没有）；② `grep -rn "from app\.\(infra\|agents\|rag\|modules\)" agent-service/app/common/` 无匹配（公共层不得反向依赖业务与基础设施）；③ `grep -rn "from app\.core" agent-service/app/infra/` 有匹配、`grep -rn "from app\.\(infra\|agents\|rag\|modules\)" agent-service/app/core/` 无匹配。
+- **[移动 `llm.py` 时漏改 import 路径]** → 缓解：`grep -rn "from app.core.llm" agent-service/app` 必须无匹配；启动服务时 agents 与 rag 都要能正常初始化（`app.agents.insurance_advisor` / `app.rag.pipeline` 的初始化日志都出现）。
+- **[embedding 收编时改了模型名或维度，导致向量维度对不上]** → 缓解：默认值必须与原硬编码值逐字一致（`qwen3-embedding:0.6b` / `1024`），且收编前后 Milvus collection 不重建（维度不变，向量库无需迁移）。
 - **[`resolve_http_message` 漏掉 Starlette 默认英文短语的比对]** → 缓解：把「404 不返回 `Not Found`」「405 不返回 `Method Not Allowed`」写成显式的验收场景，单测直接断言。
 - **[`CORS_ORIGINS` 解析失败导致服务启动即崩]** → 缓解：字段带默认值，`.env` 不写也能起；解析异常在 `settings` 构造时抛错（fail-fast，且有明确报错信息）；`.env.example` 补充样例。
 - **[`app.state.agent` 赋值时机被改坏]** → 缓解：lifespan 的 `yield` 之前完成赋值这一约束写进任务清单；启动日志顺序（启动中 → 启动完成 → 关闭中）作为验收项。
@@ -174,4 +200,4 @@ if __name__ == "__main__":
 
 ## Open Questions
 
-（无：所有影响方案与任务拆解的决策均已在 D1–D8 中定稿。）
+（无：所有影响方案与任务拆解的决策均已在 D1–D9 中定稿。）

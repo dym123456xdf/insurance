@@ -10,7 +10,7 @@ from langchain_text_splitters import (
 from mineru import MinerU
 
 from app.core.config import APP_ROOT, settings
-from app.core.llm import build_chat_model
+from app.infra.llm import build_chat_model
 from app.infra.database import AsyncSessionFactory
 from app.modules.product.models import Product
 from app.rag.models import ParentChunk

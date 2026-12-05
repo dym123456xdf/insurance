@@ -2,7 +2,7 @@ from langchain_core.messages import AIMessage, SystemMessage
 from langgraph.graph import StateGraph
 
 from app.core.exceptions import SystemException
-from app.core.llm import build_chat_model
+from app.infra.llm import build_chat_model
 from app.core.logging import get_logger
 from .schemas import InsuranceAgentState
 
