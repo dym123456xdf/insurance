@@ -1,8 +1,11 @@
 from uuid import UUID
 
-from pydantic import Field, BaseModel
+from pydantic import Field
 
-class ChatRequest(BaseModel):
+from app.common.schemas import BaseSchema
+
+
+class ChatRequest(BaseSchema):
     """基础对话请求"""
 
     thread_id: UUID

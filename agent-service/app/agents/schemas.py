@@ -1,7 +1,9 @@
 from typing import Literal
 
 from langgraph.graph import MessagesState
-from pydantic import BaseModel, Field
+from pydantic import Field
+
+from app.common.schemas import BaseSchema
 
 # 路由意图常量
 Intent = Literal[
@@ -13,7 +15,7 @@ Intent = Literal[
 ]
 
 
-class RouteResult(BaseModel):
+class RouteResult(BaseSchema):
     """意图识别结果"""
 
     intent: Intent = Field(description="本轮消息应该进入的工作流")

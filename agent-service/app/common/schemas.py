@@ -11,7 +11,12 @@ from pydantic import BaseModel, ConfigDict
 
 
 class BaseSchema(BaseModel):
-    """业务 Schema 基类，统一存放公共配置。"""
+    """业务 Schema 基类，统一存放公共配置。
+
+    项目约定：所有业务 Schema（app/modules/ 与 app/agents/ 下的 Pydantic 模型）
+    MUST 继承本类，MUST NOT 直接继承 pydantic.BaseModel。
+    这样公共配置只需在本类维护一处，新增 Schema 不会漏继承。
+    """
 
     # from_attributes=True：允许直接用 ORM 对象（如 SQLAlchemy 的 Product）构造 Schema，
     # 类似 Java 的 BeanUtils.copyProperties；FastAPI 生成响应时会自动开启
@@ -30,6 +35,9 @@ class PageResult(BaseModel, Generic[T]):
 
     用泛型而非 list[Any]：这样 FastAPI 生成的 OpenAPI 文档中 items 会展开为完整字段，
     前端能拿到类型提示，而 list[Any] 只是一个黑盒数组。
+
+    注意：PageResult 目前有意未继承 BaseSchema——它是分页包装器而非业务 Schema，
+    继承后 from_attributes 等配置会外溢到所有分页响应上，需单独评估后另起变更。
     """
 
     # 当前页数据，元素类型由泛型 T 决定
