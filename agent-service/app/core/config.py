@@ -1,9 +1,10 @@
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import quote
 
-from pydantic import Field, computed_field
+from pydantic import Field, computed_field, field_validator
 from pydantic.networks import PostgresDsn
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # 以当前文件为基准，找向上2级的父目录，也就是项目的根目录
 APP_ROOT = Path(__file__).resolve().parents[2]
@@ -28,7 +29,31 @@ class AppSettings(EnvSettings):
     name: str = Field(alias="APP_NAME", default="insurance-agent")
     host: str = Field(alias="APP_HOST", default="127.0.0.1")
     port: int = Field(alias="APP_PORT", default=8001)
-    debug: bool = Field(alias="APP_DEBUG", default=True, description="是否开启FastAPI的DEBUG模式")
+
+    # 跨域白名单：允许哪些前端地址可以调用本服务
+    #
+    # NoDecode：pydantic-settings 默认把 list 这类复杂类型的环境变量值按 **JSON** 解析，
+    # 也就是说 CORS_ORIGINS="http://a,http://b" 会直接抛 SettingsError。
+    # 加了 NoDecode 之后，值会原样以字符串交给下面的 validator，由我们自己按逗号切分。
+    cors_origins: Annotated[list[str], NoDecode] = Field(
+        alias="CORS_ORIGINS",
+        default=["http://localhost:5173", "http://127.0.0.1:5173"],
+        description="允许跨域访问的前端地址列表，多个用英文逗号分隔",
+    )
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _split_cors_origins(cls, value: object) -> object:
+        """把逗号分隔的字符串切成地址列表。
+
+        形如 CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+        → ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+        空字符串视为"不配白名单"，返回空列表（而不是保留一串空字符串）。
+        """
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        return value
 
 
 class DatabaseSettings(EnvSettings):

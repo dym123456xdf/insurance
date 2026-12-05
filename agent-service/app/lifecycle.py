@@ -1,0 +1,70 @@
+"""应用生命周期：启动时准备资源，关闭时按创建顺序的逆序释放。
+
+**为什么放在 app 根目录（而不是 core 或 common）：**
+它要编排 `infra`（业务库、Checkpointer）、`rag`（Milvus 客户端）、
+`agents`（Agent 单例）这三种不同来源的资源——位置在业务层之上，属于**应用装配层**。
+放 `core` 会让最底层反向依赖基础设施；放 `common` 会让公共层依赖业务资源。
+
+**重依赖延迟到启动期：**
+`app.rag` 在 import 时就会创建 Milvus 客户端，`app.agents` 会建模型客户端，
+所以它们统一放到 lifespan 里导入——单纯 `import app.main`（跑单测、写脚本）
+不会误连外部服务。因此本模块**顶层不允许 import 任何 app.* 包**。
+"""
+
+from __future__ import annotations
+
+from contextlib import AsyncExitStack, asynccontextmanager
+from typing import AsyncIterator
+
+from fastapi import FastAPI
+
+from app.core.config import settings
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """应用生命周期：启动时准备资源，关闭时按创建顺序的逆序释放。
+
+    资源创建顺序：RAG(Milvus 客户端，import 时创建) → 业务库 → Checkpointer → Agent；
+    释放顺序由 AsyncExitStack 保证为其逆序：Checkpointer → 业务库 → RAG。
+    """
+    logger.info("应用启动中", app_name=settings.app.name)
+
+    # 重依赖延迟到启动期导入：app.rag 在 import 时就会创建 Milvus 客户端
+    from app.agents.orchestrator import init_insurance_agent
+    from app.infra.checkpointer import close_checkpointer, init_checkpointer
+    from app.infra.database import check_database, close_database
+    from app.rag import close_rag
+
+    async with AsyncExitStack() as stack:
+        # Milvus 客户端在 import 阶段就已经建好，先登记释放回调，
+        # 这样后面任何一步失败都能把它回收掉，不至于泄漏连接
+        stack.callback(close_rag)
+
+        try:
+            # 1.业务库：探活，确认连得上再对外服务
+            await check_database()
+            stack.push_async_callback(close_database)
+
+            # 2.Checkpointer：LangGraph 会话记忆的快照存储（独立连接池）
+            checkpointer = await init_checkpointer()
+            stack.push_async_callback(close_checkpointer)
+
+            # 3.Agent：全局单例，挂到 app.state 上供所有请求共享
+            app.state.agent = await init_insurance_agent(checkpointer)
+            app.state.checkpointer = checkpointer
+        except Exception:
+            # 启动失败：已打开的资源由 AsyncExitStack 逆序回收，这里只负责把原因说清楚
+            logger.exception("应用启动失败")
+            raise
+
+        logger.info("应用启动完成", agent_ready=True)
+
+        try:
+            yield
+        finally:
+            # 收到关闭信号后先打日志，随后栈退出时按逆序释放资源
+            logger.info("应用关闭中")

@@ -7,7 +7,7 @@
 ```text
 .
 ├── agent-service/     # 后端 AI Agent 服务（FastAPI + LangGraph + LangChain + Milvus）
-│   ├── main.py        # 入口
+│   ├── app/           # 应用代码（main.py 为入口）
 │   ├── pyproject.toml # 依赖与 uv 配置
 │   ├── .env.example   # 环境变量样例（复制为 .env 后填入真实 Key）
 │   └── notebooks/     # 学习笔记本（独立私有仓库，见下方说明）
@@ -45,7 +45,7 @@ docker compose up -d
 cd agent-service
 cp .env.example .env                            # 填入 DEEPSEEK_API_KEY
 uv sync
-uv run uvicorn main:app --reload --port 8001
+uv run uvicorn app.main:app --reload --port 8001
 ```
 
 ### 3. 前端

@@ -1,0 +1,129 @@
+"""全局异常处理器：把各类异常统一翻译成对外错误契约。
+
+**为什么放在 common 层（core 之上、modules 之下）：**
+这是全局横切的 **web 公共机制**——所有业务模块抛出的异常都从这里出去。
+对应 Java 里的 `common/web/GlobalExceptionHandler`（Spring 全局
+`@RestControllerAdvice` 的经典落点）：不在业务模块里各写一套，
+也不在 core 里（core 是最底层，不该知道 FastAPI 的注册方式）。
+
+**职责边界：**
+- 这里只做"翻译 + 记日志"：决定响应体长什么样、状态码是多少；
+- 翻译规则（文案表、错误码）放在 `app.common.error_responses`（纯函数，可单测）；
+- 异常类本身定义在 `app.core.exceptions`（最底层）。
+"""
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
+
+from app.common.error_responses import (
+    HTTP_ERROR_CODE,
+    INTERNAL_ERROR_CODE,
+    INTERNAL_ERROR_MESSAGE,
+    VALIDATION_ERROR_CODE,
+    VALIDATION_ERROR_MESSAGE,
+    build_error_body,
+    resolve_http_message,
+)
+from app.core.exceptions import BusinessException, SystemException
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+def register_exception_handlers(app: FastAPI) -> None:
+    """把所有异常处理器注册到 app 上。
+
+    由组装根（`app.main.create_app`）调用一次。
+    """
+
+    # 统一业务异常出口：把 BusinessException 翻译成规范的错误响应
+    @app.exception_handler(BusinessException)
+    async def handle_business_exception(
+        request: Request, exc: BusinessException
+    ) -> JSONResponse:
+        logger.error(
+            "处理业务异常",
+            path=request.url.path,
+            code=exc.code,
+            message=exc.message,
+        )
+        return JSONResponse(
+            status_code=exc.status_code,  # http状态码
+            content=build_error_body(exc.code, exc.message),
+        )
+
+    # 系统异常（上游模型挂了、数据库宕机、第三方库炸了……）：
+    # 和 BusinessException 是并列关系（不是业务规则问题，是我这边的依赖坏了），
+    # 但同样要走统一出口，否则漏出去就是 500 + 完整 traceback。
+    # 对外只给固定文案（exc.message），内部原因（exc.cause）只进日志。
+    @app.exception_handler(SystemException)
+    async def handle_system_error(
+        request: Request, exc: SystemException
+    ) -> JSONResponse:
+        logger.error(
+            "处理系统异常",
+            path=request.url.path,
+            code=exc.code,
+            message=exc.message,
+            cause=str(exc.cause) if exc.cause else None,
+        )
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=build_error_body(exc.code, exc.message),
+        )
+
+    # 兜底：任何没被上面两类接住的异常（代码 bug、第三方库炸了……），
+    # 都统一收敛成规范错误响应，不再把 traceback 发到浏览器。
+    # 真实原因（含完整堆栈）写进服务端日志，客户端只拿到干净的结构化错误。
+    @app.exception_handler(Exception)
+    async def handle_unexpected_error(
+        request: Request, exc: Exception
+    ) -> JSONResponse:
+        logger.exception("未预期的异常", path=request.url.path)
+        return JSONResponse(
+            status_code=500,
+            content=build_error_body(INTERNAL_ERROR_CODE, INTERNAL_ERROR_MESSAGE),
+        )
+
+    # HTTP 异常（404 路由不存在、405 方法不允许、401 未授权……）：
+    # FastAPI 默认返回 {"detail": "Not Found"} 这种结构，和上面的统一契约对不上，
+    # 前端就得在两种形态之间来回兼容。这里翻译成 {"code", "message"}，
+    # HTTP 状态码保持原样（前端按 401 判断登录态的逻辑不受影响）。
+    @app.exception_handler(HTTPException)
+    async def handle_http_exception(
+        request: Request, exc: HTTPException
+    ) -> JSONResponse:
+        message = resolve_http_message(exc.status_code, exc.detail)
+        logger.warning(
+            "处理HTTP异常",
+            path=request.url.path,
+            status_code=exc.status_code,
+            message=message,
+        )
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=build_error_body(HTTP_ERROR_CODE, message),
+            # 405 的 Allow 头之类的附加信息要原样带回去
+            headers=exc.headers,
+        )
+
+    # 请求参数校验失败（422）：
+    # FastAPI 默认返回字段级英文错误列表（"Input should be a valid integer"……），
+    # 对终端用户没有意义，还会把内部结构暴露出去。
+    # 改为统一中文文案，字段级详情只写进服务端日志，排查问题照样能查。
+    @app.exception_handler(RequestValidationError)
+    async def handle_validation_error(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        logger.warning(
+            "请求参数校验失败",
+            path=request.url.path,
+            method=request.method,
+            errors=exc.errors(),
+        )
+        return JSONResponse(
+            status_code=422,
+            content=build_error_body(VALIDATION_ERROR_CODE, VALIDATION_ERROR_MESSAGE),
+        )
