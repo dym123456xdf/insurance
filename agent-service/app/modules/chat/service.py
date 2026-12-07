@@ -6,6 +6,7 @@ from langchain_core.messages import AIMessage
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.thread_id import thread_config
 from app.core.exceptions import SystemException
 from app.core.logging import get_logger
 from app.modules.chat_thread.repository import ChatThreadRepository
@@ -40,7 +41,9 @@ class ChatService:
         _input = {"messages": [HumanMessage(request.message)]}
 
         # 3.组织config，实现会话记忆
-        config = {"configurable": {"thread_id": request.thread_id}}
+        #    thread_id 交给会话记忆层必须是字符串（Checkpointer 的 thread_id 是 TEXT 主键），
+        #    这里统一由 thread_config 归一，request.thread_id（UUID 对象）不再直接进 LangGraph。
+        config = thread_config(request.thread_id)
 
         context = InsuranceAgentContext(user_id=user_id)
 
