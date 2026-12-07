@@ -3,6 +3,7 @@ from langgraph.graph.state import CompiledStateGraph
 
 from app.infra.llm import build_chat_model
 from app.core.logging import get_logger
+from .middleware import history_repair, tool_error_guard
 from .tools import query_candidate_products, retrieve_insurance_clause
 
 logger = get_logger(__name__)
@@ -25,7 +26,9 @@ async def init_insurance_advisor() -> CompiledStateGraph:
         model=model,
         tools=[query_candidate_products, retrieve_insurance_clause],
         checkpointer=True,
-        system_prompt=SYSTEM_PROMPT
+        system_prompt=SYSTEM_PROMPT,
+        # 中间件：工具失败兜底（tool_error_guard）+ 对话历史自愈（history_repair）
+        middleware=[tool_error_guard, history_repair],
     )
 
     logger.info("保险顾问Agent初始化完毕~✅️")

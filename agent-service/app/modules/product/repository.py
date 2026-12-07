@@ -1,4 +1,6 @@
-from sqlalchemy import select
+from decimal import Decimal
+
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.product.models import Product
@@ -31,4 +33,66 @@ class ProductRepository:
             .order_by(Product.id.asc())
         )
         # 3.一次性取出全部结果并返回
+        return products.all()
+
+    async def find_candidates(
+        self,
+        categories: list[str],
+        premium_min: Decimal | None = None,
+        limit_per_category: int = 5,
+    ) -> list[Product]:
+        """查询可用于推荐的候选产品列表。
+
+        过滤规则：
+        1.只查在售（status='active'）产品；
+        2.险种必须落在 categories 集合内；
+        3.给了 premium_min（保费**上限**）时，最低保费必须有值且 <= premium_min；
+          没给则不按保费过滤。
+
+        每个险种最多返回 limit_per_category 条，截断在 SQL 层用窗口函数完成
+        （row_number() OVER (PARTITION BY category ORDER BY min_premium ASC NULLS LAST, id ASC)），
+        排序键与截断键保持一致，避免"截断规则"和"排序规则"在两处漂移。
+        """
+        # 1.空险种集合直接短路返回，不查库
+        if not categories:
+            return []
+
+        # 2.组装"排名"子查询：按险种分组，用窗口函数给每个险种内的产品编号
+        ranked = select(
+            Product.id,
+            func.row_number()
+            .over(
+                partition_by=Product.category,
+                order_by=(
+                    Product.min_premium.asc().nulls_last(),
+                    Product.id.asc(),
+                ),
+            )
+            .label("rn"),
+        ).where(
+            Product.status == "active",
+            Product.category.in_(categories),
+        )
+        # 2.1.给了保费上限时，追加"最低保费有值且不超过上限"的条件
+        #     （NULL 的产品无法验证是否落在预算内，宁可不给推荐也不给错推荐）
+        if premium_min is not None:
+            ranked = ranked.where(
+                Product.min_premium.is_not(None),
+                Product.min_premium <= premium_min,
+            )
+
+        # 3.外层再 join 回完整产品行，只保留每个险种的前 limit_per_category 条
+        ranked_sq = ranked.subquery()
+        statement = (
+            select(Product)
+            .join(ranked_sq, ranked_sq.c.id == Product.id)
+            .where(ranked_sq.c.rn <= limit_per_category)
+            .order_by(
+                Product.min_premium.asc().nulls_last(),
+                Product.id.asc(),
+            )
+        )
+
+        # 4.查询并一次性取出全部结果
+        products = await self.session.scalars(statement)
         return products.all()

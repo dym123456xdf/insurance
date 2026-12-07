@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.product.models import Product
@@ -20,3 +22,21 @@ class ProductService:
         """查询产品列表，不传分类则返回全部在售产品"""
         # 业务层只做编排，具体查询交给仓储层实现
         return await self.repository.find_by_category(category)
+
+    async def list_candidates(
+            self,
+            categories: list[str],
+            premium_min: Decimal | None = None,
+            limit_per_category: int = 5,
+    ) -> list[Product]:
+        """查询可用于推荐的候选产品列表。
+
+        premium_min 的语义是「保费**上限**」：只返回最低年缴保费不大于该值的产品；
+        不传则不按保费过滤。categories 为空表示不筛任何险种，返回空列表。
+        """
+        # 业务层只做编排，具体查询交给仓储层实现
+        return await self.repository.find_candidates(
+            categories,
+            premium_min,
+            limit_per_category,
+        )
