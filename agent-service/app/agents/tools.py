@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 @tool
 async def query_candidate_products(
     categories: list[str],
-    premium_min: Decimal | None = None,
+    premium_budget: Decimal | None = None,
     limit_per_category: int = 5
 ):
     """
@@ -30,7 +30,7 @@ async def query_candidate_products(
 
     Args:
         categories: 产品分类列表，可选值为 medical、critical_illness、life、accident。传空列表表示不筛任何险种。
-        premium_min: 保费上限，可选参数。它是一个**上限**：只返回最低年缴保费不大于该值的产品。
+        premium_budget: 用户在对话中表达的保费预算（年缴），可选参数。它是**保费上限**：只返回产品自身的**最低年缴保费** `<=` 该预算的产品（即 `min_premium <= premium_budget`）。
         limit_per_category: 每个险种最多返回的产品数量，可选参数，默认5。
     """
 
@@ -40,7 +40,7 @@ async def query_candidate_products(
         # 2.调用Service，得到候选产品
         products: list[Product] = await service.list_candidates(
             categories,
-            premium_min,
+            premium_budget,
             limit_per_category
         )
         # 3.返回给AI：收敛成显式的字段契约（不含 ORM 内部字段），

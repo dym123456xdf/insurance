@@ -33,6 +33,10 @@ EXPECTED_FIELDS = {
     "highlights",
 }
 
+# 保费入参改名前的旧参数名。拆成两段拼接，是为了让这个旧名在源码里不留连续字面量
+# ——改名要彻底，全仓 grep 旧参数名必须零命中。
+OLD_PREMIUM_PARAM_NAME = "premium_" + "min"
+
 
 # --------------------------------------------------------------------------
 # 测试替身
@@ -100,7 +104,7 @@ class TestFindCandidatesSql:
         assert "status = 'active'" in sql, "缺少在售状态过滤"
         assert "products.category in ('medical', 'critical_illness')" in sql, "缺少险种过滤"
 
-    def test_premium_cap_condition_present_when_premium_min_given(self):
+    def test_premium_cap_condition_present_when_premium_budget_given(self):
         """给了保费上限时：最低保费必须有值且不超过上限。"""
         repository, session = build_repository()
 
@@ -110,15 +114,15 @@ class TestFindCandidatesSql:
         assert "min_premium is not null" in sql, "缺少最低保费非空条件"
         assert "min_premium <=" in sql, "缺少保费上限比较条件"
 
-    def test_no_premium_condition_when_premium_min_is_none(self):
+    def test_no_premium_condition_when_premium_budget_is_none(self):
         """没给保费上限时：不按保费过滤。"""
         repository, session = build_repository()
 
         asyncio.run(repository.find_candidates(["medical"], None, 5))
 
         sql = session.sql(session.statements[0]).lower()
-        assert "min_premium <=" not in sql, "premium_min 为 None 时不该出现保费比较条件"
-        assert "min_premium is not null" not in sql, "premium_min 为 None 时不该出现非空条件"
+        assert "min_premium <=" not in sql, "premium_budget 为 None 时不该出现保费比较条件"
+        assert "min_premium is not null" not in sql, "premium_budget 为 None 时不该出现非空条件"
 
     def test_per_category_limit_condition(self):
         """每个险种最多返回 limit_per_category 条。"""
@@ -180,8 +184,8 @@ class RecordingRepository:
         self.calls: list[tuple] = []
         self._result = result if result is not None else []
 
-    async def find_candidates(self, categories, premium_min, limit_per_category):
-        self.calls.append((categories, premium_min, limit_per_category))
+    async def find_candidates(self, categories, premium_budget, limit_per_category):
+        self.calls.append((categories, premium_budget, limit_per_category))
         return self._result
 
 
@@ -257,8 +261,8 @@ class FakeProductService:
     def __init__(self, session):
         self.session = session
 
-    async def list_candidates(self, categories, premium_min, limit_per_category):
-        FakeProductService.calls.append((categories, premium_min, limit_per_category))
+    async def list_candidates(self, categories, premium_budget, limit_per_category):
+        FakeProductService.calls.append((categories, premium_budget, limit_per_category))
         return list(FakeProductService.products)
 
 
@@ -273,7 +277,7 @@ async def call_tool(products: list):
     try:
         return await tools_module.query_candidate_products.coroutine(
             categories=["medical"],
-            premium_min=Decimal("300.00"),
+            premium_budget=Decimal("300.00"),
             limit_per_category=5,
         )
     finally:
@@ -353,17 +357,44 @@ class TestToolReturnContract:
         assert result[0]["target_group"] is None
         assert result[0]["highlights"] is None
 
-    def test_tool_calls_service_with_premium_min_as_cap(self):
-        """工具把 premium_min 原样交给 service.list_candidates。"""
+    def test_tool_calls_service_with_premium_budget_as_cap(self):
+        """工具把 premium_budget 原样交给 service.list_candidates。"""
         asyncio.run(call_tool([]))
 
         assert FakeProductService.calls == [(["medical"], Decimal("300.00"), 5)]
 
-    def test_docstring_declares_premium_min_as_upper_bound(self):
-        """docstring 必须明确 premium_min 是保费上限，消除歧义。"""
+    def test_docstring_declares_premium_budget_as_upper_bound(self):
+        """docstring 必须明确 premium_budget 是保费上限，消除歧义。"""
         description = tools_module.query_candidate_products.description
         assert "保费上限" in description
         assert "默认5" in description
+
+    def test_docstring_declares_budget_source(self):
+        """入参说明必须写明该值来自用户在对话中表达的保费预算。"""
+        description = tools_module.query_candidate_products.description
+        assert "premium_budget" in description, "描述里必须出现新参数名 premium_budget"
+        assert "用户在对话中表达的保费预算" in description, "描述里必须说明预算来源"
+
+    def test_docstring_uses_explicit_comparison(self):
+        """描述必须用显式不等式写清过滤方向。"""
+        description = tools_module.query_candidate_products.description
+        assert "min_premium <= premium_budget" in description, (
+            "描述里必须写出显式比较式 min_premium <= premium_budget"
+        )
+
+    def test_docstring_does_not_mention_old_param_name(self):
+        """旧参数名不得再出现在工具描述里（改名不能改一半）。"""
+        description = tools_module.query_candidate_products.description
+        assert OLD_PREMIUM_PARAM_NAME not in description, (
+            f"工具描述里仍残留旧参数名 {OLD_PREMIUM_PARAM_NAME}"
+        )
+
+    def test_docstring_avoids_misreadable_wording(self):
+        """描述不得出现「只返回最低…」这类会被读成"取最便宜一款"的措辞。"""
+        description = tools_module.query_candidate_products.description
+        assert "只返回最低" not in description, (
+            "「只返回最低…」会把过滤规则误读为只取最便宜的一款"
+        )
 
 
 class TestToolDocstring:

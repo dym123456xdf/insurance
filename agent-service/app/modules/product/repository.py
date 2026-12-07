@@ -38,7 +38,7 @@ class ProductRepository:
     async def find_candidates(
         self,
         categories: list[str],
-        premium_min: Decimal | None = None,
+        premium_budget: Decimal | None = None,
         limit_per_category: int = 5,
     ) -> list[Product]:
         """查询可用于推荐的候选产品列表。
@@ -46,8 +46,11 @@ class ProductRepository:
         过滤规则：
         1.只查在售（status='active'）产品；
         2.险种必须落在 categories 集合内；
-        3.给了 premium_min（保费**上限**）时，最低保费必须有值且 <= premium_min；
+        3.给了 premium_budget（用户在对话中表达的保费预算，即**保费上限**）时，
+          产品自身的最低年缴保费必须有值且 `<=` premium_budget；
           没给则不按保费过滤。
+
+        比较的是产品自身的**最低年缴保费（起售保费）**，不是保费区间的上限。
 
         每个险种最多返回 limit_per_category 条，截断在 SQL 层用窗口函数完成
         （row_number() OVER (PARTITION BY category ORDER BY min_premium ASC NULLS LAST, id ASC)），
@@ -75,10 +78,10 @@ class ProductRepository:
         )
         # 2.1.给了保费上限时，追加"最低保费有值且不超过上限"的条件
         #     （NULL 的产品无法验证是否落在预算内，宁可不给推荐也不给错推荐）
-        if premium_min is not None:
+        if premium_budget is not None:
             ranked = ranked.where(
                 Product.min_premium.is_not(None),
-                Product.min_premium <= premium_min,
+                Product.min_premium <= premium_budget,
             )
 
         # 3.外层再 join 回完整产品行，只保留每个险种的前 limit_per_category 条

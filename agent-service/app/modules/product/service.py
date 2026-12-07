@@ -26,17 +26,18 @@ class ProductService:
     async def list_candidates(
             self,
             categories: list[str],
-            premium_min: Decimal | None = None,
+            premium_budget: Decimal | None = None,
             limit_per_category: int = 5,
     ) -> list[Product]:
         """查询可用于推荐的候选产品列表。
 
-        premium_min 的语义是「保费**上限**」：只返回最低年缴保费不大于该值的产品；
+        premium_budget 是用户在对话中表达的保费预算（年缴），它是**保费上限**：
+        只返回产品自身的**最低年缴保费** `<=` 该预算的产品（即 `min_premium <= premium_budget`）。
         不传则不按保费过滤。categories 为空表示不筛任何险种，返回空列表。
         """
         # 业务层只做编排，具体查询交给仓储层实现
         return await self.repository.find_candidates(
             categories,
-            premium_min,
+            premium_budget,
             limit_per_category,
         )
