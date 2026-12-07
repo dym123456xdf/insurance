@@ -21,7 +21,7 @@ def get_chat_service(
 
 # sse两步走：
 # 1.响应类型response_class=EventSourceResponse，标记响应格式是event_stream格式
-# 2.返回值必须用ServerSentEvent包装
+# 2.返回值必须用 ServerSentEvent 包装
 
 @router.post("", response_class=EventSourceResponse)
 async def chat(

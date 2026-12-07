@@ -93,7 +93,7 @@ class ChatThreadService:
     # 查询指定会话的历史消息
     async def get_chat_history(self, user_id: int, thread_id: str):
         # 1.校验当前会话是否属于当前用户
-        chat_thread = await self._require_owned_thread(user_id, thread_id)
+        await self._require_owned_thread(user_id, thread_id)
         # 2.查询会话历史：按 thread_id 从 checkpointer 里取出状态快照
         config = {"configurable": {"thread_id": thread_id}}
         state_snapshot = await self.agent.aget_state(config)
