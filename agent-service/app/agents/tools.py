@@ -1,14 +1,16 @@
 from __future__ import annotations
-
+from langchain.tools import ToolRuntime, tool
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from langchain.tools import tool
-
+from app.agents.schemas import InsuranceAgentContext
+from app.core.exceptions import BusinessException
 from app.infra.database import AsyncSessionFactory
 from app.modules.product.models import Product
 from app.modules.product.schemas import ProductCandidate
 from app.modules.product.service import ProductService
+from app.modules.insurance_plan.schemas import InsurancePlanCreate
+from app.modules.insurance_plan.service import InsurancePlanService
 
 if TYPE_CHECKING:
     # 只在类型检查时导入：app.rag 包在导入时会构建 Milvus 客户端与向量模型，
@@ -72,3 +74,70 @@ async def retrieve_insurance_clause(
     ]
 
     return results
+
+
+def _decimal_to_str(value: Decimal | None) -> str | None:
+    """金额一律以十进制字符串呈现，绝不经过 float 转换（避免精度误差）。"""
+    return None if value is None else format(value, "f")
+
+
+@tool
+async def save_insurance_plan(
+    plan: InsurancePlanCreate,
+    runtime: ToolRuntime[InsuranceAgentContext],
+) -> dict[str, Any]:
+    """
+    保存当前用户的保险推荐方案（方案本体 + 方案项），用于把已经生成好的推荐方案落到数据库。
+
+    何时调用：必须先用候选产品查询工具拿到真实产品，再基于这些产品生成分配预算与推荐理由，
+    最后调用本工具保存。用户的年缴预算或保障诉求没问清楚时，先向用户追问，不要直接调用本工具。
+
+    Args:
+        plan: 方案对象。
+            plan_name: 方案名称，取自用户的诉求，如“30 岁家庭基础保障方案”。
+            summary: 方案说明，用一段话概括方案的整体保障思路与取舍。
+            insured_profile: 被保险人画像，各项取自用户对话中用户明确表达的信息，用户没说的留空。
+                age / gender / occupation / health_status / coverage_needs 分别是
+                年龄、性别、职业、健康状况、保障诉求；
+                annual_premium_budget 是用户给出的年缴预算上限，用户没说过预算就留空。
+            items: 方案项列表，至少一项。
+                product_id: 保险产品标识，取自候选产品查询工具返回的结果，禁止编造。
+                priority: 展示顺序提示，数值越小越靠前。
+                recommendation_reason: 推荐理由，说明该产品为什么适合这位被保险人的画像与诉求。
+                annual_premium_budget: 分配给该产品的年缴预算，取值必须落在该产品的
+                    最低年缴保费与最高年缴保费之间。
+    """
+
+    try:
+        async with AsyncSessionFactory() as session:
+            service = InsurancePlanService(session)
+            result = await service.create_plan(
+                user_id=runtime.context.user_id,
+                data=plan,
+            )
+    except BusinessException as e:
+        # 业务校验失败不是"工具坏了"，而是"这版方案不合法"：
+        # 把可据以自我修正的原因回给模型，让它改一版再试，而不是打断本轮对话。
+        # 这里只回业务消息，不回堆栈与内部实现细节。
+        return {
+            "status": "error",
+            "message": e.message,
+        }
+
+    return {
+        "status": "success",
+        "plan_id": str(result.plan_id),
+        "plan_name": result.plan_name,
+        "total_annual_premium_budget": _decimal_to_str(result.total_annual_premium_budget),
+        "items": [
+            {
+                "product_id": item.product_id,
+                "product_name": item.product_name,
+                "annual_premium_budget": _decimal_to_str(item.annual_premium_budget),
+                "recommendation_reason": item.recommendation_reason,
+                "priority": item.priority,
+            }
+            for item in result.items
+        ],
+        "message": "保险方案保存成功",
+    }

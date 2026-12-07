@@ -13,11 +13,13 @@ from fastapi import APIRouter
 from app.modules.chat.router import router as chat_router
 from app.modules.chat_thread.router import router as chat_thread_router
 from app.modules.health.router import router as health_router
+from app.modules.insurance_plan.router import router as insurance_plan_router
 from app.modules.product.router import router as product_router
 
 ROUTERS: tuple[APIRouter, ...] = (
     chat_router,
     chat_thread_router,
     product_router,
+    insurance_plan_router,
     health_router,
 )

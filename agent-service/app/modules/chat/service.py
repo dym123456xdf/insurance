@@ -11,6 +11,7 @@ from app.core.logging import get_logger
 from app.modules.chat_thread.repository import ChatThreadRepository
 from app.modules.chat_thread.exceptions import ChatThreadNotFoundException
 from .schema import ChatRequest
+from ...agents.schemas import InsuranceAgentContext
 
 logger = get_logger(__name__)
 
@@ -41,6 +42,8 @@ class ChatService:
         # 3.组织config，实现会话记忆
         config = {"configurable": {"thread_id": request.thread_id}}
 
+        context = InsuranceAgentContext(user_id=user_id)
+
         # 4.调用Agent
         # 注意：SSE 的响应头在第一个数据块之前就发出去了，
         # 这里如果直接抛异常，前端只会拿到一个断掉的流，什么提示都看不到。
@@ -50,6 +53,7 @@ class ChatService:
             stream = await self.agent.astream_events(
                 _input,
                 config,
+                context=context,
                 version="v3"
             )
 
