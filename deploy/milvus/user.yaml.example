@@ -1,12 +1,13 @@
-credential:
-  dashscope_apikey:
-    # 从本地 deploy/milvus/user.yaml 填入你的 DashScope API Key（该文件不提交到 Git）
-    apikey: your_dashscope_api_key
-
-function:
-  rerank:
-    model:
-      providers:
-        ali:
-          credential: dashscope_apikey
-          # url: https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank
+# Milvus 用户配置样例（复制为 user.yaml 后使用；本文件提交到 Git）
+#
+#   cp milvus/user.yaml.example milvus/user.yaml
+#
+# 目前**不需要填任何云端凭据**：
+# 检索链路的重排走本机 llama-server（见 agent-service/app/rag/reranker.py），
+# 条款正文与用户查询不出本机。
+#
+# 这里曾配置过 DashScope 的云端重排（function.rerank.model.providers.ali），
+# 因 key 失效已移除。重排如果将来要接云端 API，届时再在这里加 provider。
+#
+# 注意：BM25（稀疏路召回）由 collection schema 里的 BM25 function 决定，
+# 与本文件无关。

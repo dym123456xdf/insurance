@@ -16,7 +16,7 @@
 三个设计原则：
 
 1. **轻依赖在顶层，重依赖在启动期。**
-   `app.agents` / `app.rag` 在 import 时就会创建 Milvus 客户端、加载嵌入模型，
+   `app.agents` 会建模型客户端，`app.rag` 的 Milvus 客户端是懒加载的，
    所以它们统一放到 lifespan 里导入——单纯 `import app.main`（跑单测、写脚本）
    不会误连外部服务。
 

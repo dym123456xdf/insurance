@@ -173,6 +173,52 @@ class RAGSettings(EnvSettings):
     embedding_model: str = Field(alias="EMBEDDING_MODEL", default="bge-m3")
     embedding_dimensions: int = Field(alias="EMBEDDING_DIMENSIONS", default=1024)
 
+    # --- 检索链路：多路召回 → RRF 融合 → cross-encoder 重排 ---
+    #
+    # 各级分工（见 openspec 变更 add-hybrid-retrieval-rrf-rerank 的 design.md D8）：
+    #   多路召回  决定候选池里**有什么** —— 质量天花板
+    #   RRF 融合  合并多路 + 去重 + 剪枝，**不承诺**顺序质量
+    #   重排      在候选池内精排，是**唯一的提质环节**
+
+    # 重排开关。关掉后检索链路仍然完整（双路召回 + RRF 融合照常执行），
+    # 只是直接用 RRF 序返回——这是**一等公民运行模式**，不是异常路径。
+    # 评测证明重排增益不值 +2s 延迟时，改这里即可，不需要改代码。
+    rerank_enabled: bool = Field(alias="RERANK_ENABLED", default=True)
+
+    # 本机 llama-server 的地址。**必须是本机**：条款正文与用户查询不许出本机。
+    rerank_base_url: str = Field(
+        alias="RERANK_BASE_URL",
+        default="http://127.0.0.1:8081",
+    )
+
+    # 重排模型名（对应 llama-server 加载的 GGUF 权重）。
+    rerank_model: str = Field(
+        alias="RERANK_MODEL",
+        default="bge-reranker-v2-m3",
+    )
+
+    # 重排请求超时（秒）。
+    # 本机实测：30 条候选 ≈ 2.09s（CPU，无 Metal 加速），20 条 ≈ 1.38s。
+    # 所以**不能配成 2s**——默认候选数 30 条时那会让重排 100% 触发降级，
+    # 重排形同虚设。10s 留足了余量。
+    rerank_timeout: float = Field(alias="RERANK_TIMEOUT", default=10.0)
+
+    # 送进重排的候选数上限。
+    # 调大 → 排序质量可能更好，但延迟线性增长（本机约 70ms/候选）。
+    # 调小 → 更快，但池子太浅会封死重排的收益上限（正确条款没进池就没救）。
+    # 响应敏感场景调到 15~20（1.0~1.4s）。
+    rerank_top_n: int = Field(alias="RERANK_TOP_N", default=30)
+
+    # 单路召回量（每一路各自的上限）。
+    # 调大 → 候选池更深、漏检更少，但 RRF 融合的输入变大。
+    # 太小 → 好条款可能根本没进候选池，重排再强也救不回来。
+    recall_top_k: int = Field(alias="RECALL_TOP_K", default=50)
+
+    # RRF 平滑常数。
+    # 调大 → 各路越"平权"（弱路更容易混进来）；调小 → 头部的名次差异被放大。
+    # 60 是业界默认值。评测发现融合反而伤害召回时，调小它能削弱弱路的影响。
+    rrf_k: int = Field(alias="RRF_K", default=60)
+
 
 class LoggingSettings(EnvSettings):
     """日志相关设置"""

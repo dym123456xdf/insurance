@@ -17,7 +17,7 @@
 └── deploy/            # 部署编排
     ├── docker-compose.yml        # postgres / etcd / minio / milvus / attu
     ├── postgres/init/            # 业务库与 Agent 库初始化 SQL
-    └── milvus/user.yaml.example  # Milvus 凭据配置样例（含 DashScope Key，勿提交）
+    └── milvus/user.yaml.example  # Milvus 用户配置样例（当前不需要云端 Key）
 ```
 
 ## 技术栈
@@ -25,9 +25,9 @@
 | 层 | 技术 |
 | --- | --- |
 | 前端 | React 18、TypeScript、Vite、Ant Design、Nginx |
-| 后端 | Python 3.14、FastAPI、LangGraph / LangChain、DeepSeek（OpenAI 兼容） |
-| 存储 | PostgreSQL 16（业务库 + checkpoint）、Milvus 3（向量库）、MinIO（对象存储） |
-| 模型 | 本地 Ollama + `bge-m3`（embedding，1024 维）、MiniMax（对话） |
+| 后端 | Python 3.14、FastAPI、LangGraph / LangChain、MiniMax（OpenAI 兼容） |
+| 存储 | PostgreSQL 16（业务库 + checkpoint）、Milvus 3（向量库 + BM25 全文检索）、MinIO（对象存储） |
+| 模型 | 本地 Ollama + `bge-m3`（embedding，1024 维）、本地 llama.cpp + `bge-reranker-v2-m3`（重排）、MiniMax（对话） |
 | 部署 | Docker Compose |
 
 ## 本地启动
@@ -36,7 +36,7 @@
 
 ```bash
 cd deploy
-cp milvus/user.yaml.example milvus/user.yaml   # 填入你的 DashScope API Key
+cp milvus/user.yaml.example milvus/user.yaml   # 不需要填任何云端 Key（重排已改本机）
 docker compose up -d
 ```
 
@@ -68,16 +68,60 @@ curl -s localhost:11434/api/embed \
 > 维度也必须等于模型的**原生维度**：`bge-m3` 的 1024 维不支持截断，
 > 配成 512 拿到的是错的向量，启动时会直接报错。
 
-### 3. 后端 Agent 服务
+### 3. 本地重排模型（bge-reranker-v2-m3）
+
+检索链路的**精排**由本机 `llama-server` 提供，条款正文与用户查询**不出本机**。
+之前用的 Milvus 内置 DashScope 重排（`gte-rerank-v2`）的 key 已失效（401），已移除。
+
+```bash
+brew install llama.cpp          # macOS：安装（自带 llama-server）
+
+# 下载权重（走 hf-mirror：HF 主站本机不可达）
+mkdir -p ~/models
+curl -L -o ~/models/bge-reranker-v2-m3-Q8_0.gguf \
+  https://hf-mirror.com/gpustack/bge-reranker-v2-m3-GGUF/resolve/main/bge-reranker-v2-m3-Q8_0.gguf
+
+# 启动
+llama-server -m ~/models/bge-reranker-v2-m3-Q8_0.gguf \
+  --embedding --pooling rank --reranking \
+  --batch-size 2048 --ubatch-size 2048 \
+  --host 127.0.0.1 --port 8081
+```
+
+> **三个 flag 缺一不可**：`--reranking` 只开端点，`--pooling rank` 才让模型对
+> query–passage 对打分，`--embedding` 一起开。
+>
+> **`--batch-size 2048 --ubatch-size 2048` 是必填项，不是优化项**：默认物理
+> batch 只有 512 tokens，超长的 query+passage 对会直接返回 HTTP 500
+> `input (519 tokens) is too large to process`，而且一个坏 pair 会让整批请求失败。
+
+自测：
+
+```bash
+curl -s localhost:8081/health    # 模型加载完成前是 503，不是失败
+
+curl -s -X POST http://127.0.0.1:8081/v1/rerank \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"bge-reranker-v2-m3","query":"等待期是多久","documents":["等待期90天","保单生效后承担责任"],"top_n":2}'
+```
+
+> **量化体积实测**（`gpustack/bge-reranker-v2-m3-GGUF`）：
+> Q8_0 ≈ **606MiB**、Q4_K_M ≈ 418MiB、FP16 ≈ 1106MiB。
+> 最小的 Q2_K 也有 349MiB——「量化后 <200MB」的说法对这个模型不成立。
+>
+> 本机实测 **Q4_K_M 既不更快也不更省进程内存**（footprint 反而更大），
+> 排序结果与 Q8_0 完全一致，所以默认用 **Q8_0**。
+
+### 4. 后端 Agent 服务
 
 ```bash
 cd agent-service
-cp .env.example .env                            # 填入 DEEPSEEK_API_KEY
+cp .env.example .env                            # 填入 MINIMAX_API_KEY
 uv sync
 uv run uvicorn app.main:app --reload --port 8001
 ```
 
-### 4. 前端
+### 5. 前端
 
 ```bash
 cd frontend
@@ -88,13 +132,65 @@ npm run dev
 
 访问 <http://localhost:5173>。
 
+## 检索链路说明
+
+```text
+    稠密路（bge-m3 向量）  ┐
+                           ├─→ RRF 融合(k=60) ─→ 截断(≤30) ─→ cross-encoder 重排 ─→ 父块展开
+    稀疏路（BM25 全文）   ┘                        │
+                                              └─(重排不可用时)→ 直接用 RRF 序
+```
+
+- **稠密路**：以查询向量检索，抓语义相近但用词不同的条款；
+- **稀疏路**：原始文本走 Milvus 全文检索（BM25 中文 analyzer），抓专有名词、条款编号、术语；
+- 两路都在**检索时**按 `product_id` 过滤（不是先召回再过滤）；
+- **RRF 融合**：`score(d) = Σ 1/(k + rank_i(d))`，只看名次不看分数（BM25 分数无上界、余弦在 [-1,1]，量纲不一致）。
+
+### 两级分工（重要）
+
+| 环节 | 职责 | 代价 |
+| --- | --- | --- |
+| RRF 融合 | 合并多路 + 去重 + **剪枝**到固定候选数 | ~0ms，纯 CPU |
+| cross-encoder 重排 | 在候选池内**精排**，决定谁在前 | 本机约 70ms/候选 |
+
+**RRF 是「合并 + 剪枝」，不承诺融合后的顺序比单路更好**；cross-encoder 是
+**唯一的提质环节**。两者是**串联的两级，不是二选一**——二选一发生在每一级内部
+（融合层：RRF vs 加权分数；重排层：cross-encoder vs ColBERT/LLM 重排）。
+
+融合本身**可能伤到强召回器**：RRF 对两路等权重，弱路的候选会挤掉强路的好文档，
+而重排只能重排池内文档、捞不回被挤掉的。所以「重排到底值不值得开」要靠评测数据
+回答，不能想当然——这也是 `RERANK_ENABLED` 做成配置项的原因。
+
+### 降级行为
+
+| 情况 | 行为 |
+| --- | --- |
+| `llama-server` 没启动 / 超时 / 返回异常 | 记 WARN「重排降级」，**退回 RRF 序**，检索照常返回，**不失败** |
+| 某一路召回失败 | 记 WARN，跳过该路，用另一路继续 |
+| `RERANK_ENABLED=false` | **一等公民运行模式**（不是异常）：双路召回 + RRF 融合照常执行，零重排请求，直接按 RRF 序返回 |
+
+相关配置项见 `agent-service/.env.example`：`RERANK_ENABLED` / `RERANK_BASE_URL` /
+`RERANK_MODEL` / `RERANK_TIMEOUT` / `RERANK_TOP_N` / `RECALL_TOP_K` / `RRF_K`。
+
+### 观测字段
+
+检索链路会打三条**结构化**日志。**事件名与字段名都是评测报告的消费契约，不要随意改名**
+（`add-rag-retrieval-eval` 靠捕获事件名统计降级率、按字段名归因）：
+
+| 事件名 | 级别 | 字段 |
+| --- | --- | --- |
+| `rag_retrieval_done` | info | `dense_hits` `sparse_hits` `fused_candidates` `rerank_input` `rerank_ms` `rerank_degraded` `rerank_reason` `parent_count` `elapsed_ms` |
+| `rag_rerank_degraded` | warning | `reason` `detail` |
+| `rag_recall_path_failed` | warning | `path` `reason` |
+
 ## 密钥与本地文件约定
 
 以下文件包含真实凭据或本地产物，**均已通过 `.gitignore` 排除**，仓库中只保留 `.example` 模板：
 
-- `agent-service/.env` — DeepSeek API Key、数据库密码等
-- `deploy/milvus/user.yaml` — DashScope API Key
+- `agent-service/.env` — MiniMax API Key、数据库密码等
+- `deploy/milvus/user.yaml` — Milvus 用户配置（**当前不含任何云端凭据**：重排已改本机 llama-server）
 - `agent-service/.venv/`、`frontend/node_modules/`、`frontend/dist/` — 依赖与构建产物
+- `~/models/*.gguf` — 本地重排模型权重（约 606MiB）
 
 首次克隆后按上文 `cp` 命令生成即可。
 
