@@ -163,8 +163,14 @@ class RAGSettings(EnvSettings):
     # MinerU 文档解析服务的 token
     mineru_token: str = Field(alias="MINERU_TOKEN", default="")
     # embedding 模型（本地 Ollama 部署）
-    # 注意：维度一旦改了就必须重建 Milvus collection，否则向量维度对不上
-    embedding_model: str = Field(alias="EMBEDDING_MODEL", default="qwen3-embedding:0.6b")
+    #
+    # 维度必须等于模型的**原生维度**：bge-m3 的 1024 维是固定 dense pooler 的输出，
+    # 不支持 Matryoshka 截断，配成更小的值拿到的是错的向量（见 app/core/embedding.py）。
+    #
+    # 注意：换 embedding 模型后**必须重建 Milvus collection**（drop + 重新入库）。
+    # 维度相同 ≠ 向量兼容：旧模型产生的向量与新模型不在同一语义空间，
+    # 混用不会报错，只会让检索结果静默变成噪声。
+    embedding_model: str = Field(alias="EMBEDDING_MODEL", default="bge-m3")
     embedding_dimensions: int = Field(alias="EMBEDDING_DIMENSIONS", default=1024)
 
 

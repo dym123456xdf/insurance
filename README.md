@@ -27,6 +27,7 @@
 | 前端 | React 18、TypeScript、Vite、Ant Design、Nginx |
 | 后端 | Python 3.14、FastAPI、LangGraph / LangChain、DeepSeek（OpenAI 兼容） |
 | 存储 | PostgreSQL 16（业务库 + checkpoint）、Milvus 3（向量库）、MinIO（对象存储） |
+| 模型 | 本地 Ollama + `bge-m3`（embedding，1024 维）、MiniMax（对话） |
 | 部署 | Docker Compose |
 
 ## 本地启动
@@ -39,7 +40,35 @@ cp milvus/user.yaml.example milvus/user.yaml   # 填入你的 DashScope API Key
 docker compose up -d
 ```
 
-### 2. 后端 Agent 服务
+### 2. 本地 embedding 模型（Ollama）
+
+RAG 的向量由**本机 Ollama** 生成，条款与对话内容不出本机。默认模型是 `bge-m3`（1024 维）。
+
+```bash
+brew install ollama          # macOS：安装
+brew services start ollama   # 启动常驻服务（11434 端口）
+ollama pull bge-m3           # 拉取模型（FP16，约 1.2GB）
+```
+
+验证：
+
+```bash
+curl -s localhost:11434/api/embed \
+  -d '{"model":"bge-m3","input":"测试"}' | head -c 80
+```
+
+> ⚠️ **换 embedding 模型必须重建 `insurance_collection`**
+>
+> 维度相同 ≠ 向量兼容。`qwen3-embedding:0.6b` 与 `bge-m3` 都是 1024 维，
+> 换了模型却没重建 collection，Milvus 不会报任何错（旧向量维度对得上），
+> 但两者的向量不在同一语义空间，检索结果会静默变成噪声。
+>
+> 正确做法：drop 掉 `insurance_collection`（Attu 界面或 `pymilvus` 脚本）→ 重新启动服务让它用新模型重建 → 重新入库产品条款。
+>
+> 维度也必须等于模型的**原生维度**：`bge-m3` 的 1024 维不支持截断，
+> 配成 512 拿到的是错的向量，启动时会直接报错。
+
+### 3. 后端 Agent 服务
 
 ```bash
 cd agent-service
@@ -48,7 +77,7 @@ uv sync
 uv run uvicorn app.main:app --reload --port 8001
 ```
 
-### 3. 前端
+### 4. 前端
 
 ```bash
 cd frontend

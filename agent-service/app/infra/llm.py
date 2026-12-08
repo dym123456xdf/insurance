@@ -40,10 +40,14 @@ def build_chat_model(*, model: str | None = None, **kwargs) -> ChatOpenAI:
 
 
 def build_embedding_model():
-    """构造 embedding 模型（本地 Ollama 部署的 qwen3-embedding）。
+    """构造 embedding 模型（本地 Ollama 部署的 bge-m3）。
 
     与 `build_chat_model` 是同一类事情——"把模型客户端造出来"，
     所以收在同一个文件里，避免同一个职责散在两处。
+
+    构造前先校验「配置维度 == 模型原生维度」：bge-m3 的 1024 维不支持截断，
+    配成 512 拿到的不是"小一号的合法向量"，而是错的向量——这类错误必须在启动期
+    暴露，不能等到检索效果变差才发现。
 
     注意：`OllamaEmbeddings` 的 import 放在函数体内。`agents` 侧只需要聊天模型，
     不应该为了它连带把 ollama 依赖拉进来（与 `app.main` 的"重依赖延迟到启动期"
@@ -51,7 +55,22 @@ def build_embedding_model():
     """
     from langchain_ollama import OllamaEmbeddings
 
-    return OllamaEmbeddings(
-        model=settings.rag.embedding_model,
-        dimensions=settings.rag.embedding_dimensions,
+    from app.core.embedding import resolve_embedding_config
+    from app.core.logging import get_logger
+
+    config = resolve_embedding_config(
+        settings.rag.embedding_model,
+        settings.rag.embedding_dimensions,
     )
+    if config.warning:
+        # 表外模型：没有可信的原生维度可比对，只提醒不阻塞
+        get_logger(__name__).warning(config.warning)
+
+    embeddings = OllamaEmbeddings(
+        model=config.model,
+        dimensions=config.dimensions,
+    )
+    get_logger(__name__).info(
+        f"embedding 模型初始化完成：模型={config.model}，向量维度={config.dimensions}"
+    )
+    return embeddings
