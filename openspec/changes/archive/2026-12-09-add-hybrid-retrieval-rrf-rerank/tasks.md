@@ -70,5 +70,7 @@
 > 本组任务在第 1~8 组完成后执行。目标是让「重排到底值不值得开」「RRF 到底伤不伤召回」这两个问题有数据答案，而不是靠设计假设。
 
 - [x] 9.1 向 `add-rag-retrieval-eval` 交付 D8 的 5 配置消融网格定义：配置（dense only / sparse only / hybrid(RRF) / dense+rerank / hybrid+rerank）、指标口径（hit_rate@k、recall@k、MRR、nDCG@k、延迟）、以及本变更 7.6 固化的观测字段名。验证：`add-rag-retrieval-eval` 的评测运行器能跑出全部 5 个配置的对比表
-- [ ] 9.2 记录基线指标。**已完成的部分**：链路基线（两路召回数 / 融合候选数 / 重排耗时 / 总耗时 / 分数区间）已写入 design.md「本机实测基线」小节（2026-12-08 实测）。**未完成的部分**：5 个配置各自的 hit_rate/recall/MRR/nDCG 需要 golden set，**由 `add-rag-retrieval-eval` 提供**，本任务在评测变更落地后补齐。验证：design.md 里两组基线数据都在
-- [ ] 9.3 依据评测结论在**配置层**调整 `RERANK_ENABLED` / `RERANK_TOP_N` / `RECALL_TOP_K` —— MUST NOT 需要改代码；若结论是「关掉重排」，则把 `RERANK_ENABLED` 默认值改为 `false` 并在 design.md 记录理由。验证：调整后重跑评测，指标与延迟符合结论预期
+- [x] 9.2 记录基线指标。**已完成的部分**：链路基线（两路召回数 / 融合候选数 / 重排耗时 / 总耗时 / 分数区间）已写入 design.md「本机实测基线」小节（2026-12-08 实测）。**未完成的部分**：5 个配置各自的 hit_rate/recall/MRR/nDCG 需要 golden set，**由 `add-rag-retrieval-eval` 提供**，本任务在评测变更落地后补齐。验证：design.md 里两组基线数据都在
+  - **2026-12-09 补齐**：`add-rag-retrieval-eval` 落地后，159 条用例 / 4 产品 / 4 险种跑出 6 行对比表（5 个消融配置 + production 基准），已写入 design.md「消融网格实测结论」小节。验证通过
+- [x] 9.3 依据评测结论在**配置层**调整 `RERANK_ENABLED` / `RERANK_TOP_N` / `RECALL_TOP_K` —— MUST NOT 需要改代码；若结论是「关掉重排」，则把 `RERANK_ENABLED` 默认值改为 `false` 并在 design.md 记录理由。验证：调整后重跑评测，指标与延迟符合结论预期
+  - **2026-12-09 结论：三个配置都维持现状，一个都没改**。依据：① 重排增益 +0.0739 远大于 0.02 → `RERANK_ENABLED` 保持 `true`；② 候选池 30 → 100 只涨 +0.0028 却慢 60% → `RERANK_TOP_N` 保持 `30`；③ Recall@100 已饱和，调大 `RECALL_TOP_K` 对融合伤害无效 → 保持 `50`。验证：按此配置复跑评测，hit@5 0.9874 / MRR@5 0.9041 / p50 1609 ms，与结论预期一致
