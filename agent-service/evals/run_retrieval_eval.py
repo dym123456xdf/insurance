@@ -71,6 +71,10 @@ ABLATION_POOL_SIZE = 100
 
 EVENT_RERANK_DEGRADED = "rag_rerank_degraded"
 EVENT_RETRIEVAL_DONE = "rag_retrieval_done"
+# 查询改写的降级事件：改写超时/失败时记 warning。
+# A/B（QUERY_REWRITE_ENABLED 开/关）必须能看到它——
+# 否则「开关打开但 100% 降级」和「开关打开且真的改写了」在指标上长得一模一样。
+EVENT_QUERY_REWRITE_DEGRADED = "rag_query_rewrite_degraded"
 
 
 # ---------------------------------------------------------------------------
@@ -333,6 +337,14 @@ def _summarize_events(events: Sequence[dict[str, Any]]) -> dict[str, Any]:
 
     done_events = [event for event in events if event.get("event") == EVENT_RETRIEVAL_DONE]
 
+    rewrite_degraded = [
+        event for event in events if event.get("event") == EVENT_QUERY_REWRITE_DEGRADED
+    ]
+    rewrite_reasons: dict[str, int] = {}
+    for event in rewrite_degraded:
+        reason = str(event.get("reason") or "未知原因")
+        rewrite_reasons[reason] = rewrite_reasons.get(reason, 0) + 1
+
     def _mean(key: str) -> float:
         values = [
             float(event[key])
@@ -356,6 +368,15 @@ def _summarize_events(events: Sequence[dict[str, Any]]) -> dict[str, Any]:
         "rerank_degraded_count": len(degraded_events),
         "rerank_degraded_rate": degraded_rate,
         "rerank_degraded_reasons": reasons,
+        # 查询改写侧：改写耗时、改写出的检索式条数、降级次数与原因。
+        # 降级率的分母是**检索调用数**——一次检索最多降级一次。
+        "rewrite_ms_mean": _mean("rewrite_ms"),
+        "rewrite_queries_mean": _mean("rewrite_queries"),
+        "query_rewrite_degraded_count": len(rewrite_degraded),
+        "query_rewrite_degraded_rate": (
+            round(len(rewrite_degraded) / calls, 4) if calls else 0.0
+        ),
+        "query_rewrite_degraded_reasons": rewrite_reasons,
     }
 
 
@@ -1020,6 +1041,15 @@ async def _run(
         f"rerank_ms={events['rerank_ms_mean']}，"
         f"parent_count={events['parent_count_mean']}"
     )
+    if payload["environment"].get("query_rewrite_enabled"):
+        print(
+            f"查询改写：改写耗时均值 {events['rewrite_ms_mean']}ms，"
+            f"平均改写出 {events['rewrite_queries_mean']} 条检索式，"
+            f"改写降级 {events['query_rewrite_degraded_count']} 次"
+            f"（降级率 {events['query_rewrite_degraded_rate']:.2%}）"
+        )
+        for reason, count in (events.get("query_rewrite_degraded_reasons") or {}).items():
+            print(f"  - {reason}：{count} 次")
 
     if args.all_configs:
         # 直接打印报告里已经渲染好的文本（渲染失败时那两段是错误说明，不是崩）
