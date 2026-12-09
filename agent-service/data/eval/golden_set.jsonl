@@ -1,0 +1,176 @@
+# 基准评测集（golden set）——一行一条用例。
+#
+# 字段：
+#   id                     稳定唯一标识，如 med-006-01（险种-产品-序号）
+#   product_id             引用 products 表的 id（已 seed 1~12）
+#   query                  用户视角的自然语言问题（口语化，不是条款原句）
+#   expected_section_paths 期望命中的章节路径数组，list[list[str]]；外层 = 多个可接受路径
+#   source                 llm-generated / human-written
+#   verified               是否已人工校验；false 的条目不计入指标
+#   query_type             精确引用型 / 语义改写型（分层统计用）
+#
+# 以 # 开头的行与空行是注释，加载时跳过。
+# 维护约定见 data/eval/README.md。
+#
+# --- 产品 10：太平洋小蜜蜂6号综合意外险（accident）---
+# 人工校验：每条都对着 data/eval/fixtures/10.md 的对应小节读过正文，
+# 期望路径逐字取自该 fixture 的标题层级（用生产同款 MarkdownHeaderTextSplitter 提取）。
+{"id": "acc-010-01", "product_id": 10, "query": "被保险人出险后多久身故才算身故保险金能赔", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第二部分 保险责任和责任免除", "第九条 保险责任", "（一）身故保险责任"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-02", "product_id": 10, "query": "第十条里哪些情况是一分钱都不赔的", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第二部分 保险责任和责任免除", "第十条 责任免除"]], "source": "human-written", "verified": true, "query_type": "exact"}
+{"id": "acc-010-03", "product_id": 10, "query": "猝死算不算意外伤害", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第二部分 保险责任和责任免除", "第九条 保险责任"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-04", "product_id": 10, "query": "身故理赔要准备哪些材料", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第四部分 保险金的申请和给付", "第十四条 保险金的申请", "一、身故保险金申请"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-05", "product_id": 10, "query": "伤残理赔需要什么证明", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第四部分 保险金的申请和给付", "第十四条 保险金的申请", "二、残疾保险金申请"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-06", "product_id": 10, "query": "出险后我忘记通知保险公司有什么后果", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第四部分 保险金的申请和给付", "第十三条 保险事故通知"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-07", "product_id": 10, "query": "保险公司多久必须把理赔款赔给我", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第四部分 保险金的申请和给付", "第十五条 保险金的给付"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-08", "product_id": 10, "query": "我想退保要怎么办手续", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第一部分 基本条款", "第七条 合同解除与终止"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-09", "product_id": 10, "query": "投保的时候健康有问题没如实说会怎样", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第一部分 基本条款", "第四条 如实告知"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-10", "product_id": 10, "query": "身故保险金受益人能指定几个人", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第一部分 基本条款", "第三条 受益人", "一、身故保险金受益人"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-11", "product_id": 10, "query": "保险金诉讼时效是几年", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第一部分 基本条款", "第八条 争议处理"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-12", "product_id": 10, "query": "什么算高风险运动", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第五部分 其他事项", "第十六条 释义"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-13", "product_id": 10, "query": "换了工作职业以后要多久内通知保险公司", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第一部分 基本条款", "第五条 被保险人职业变更"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-14", "product_id": 10, "query": "伤残等级一共分几档，最高能赔多少", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第二部分 保险责任和责任免除", "第九条 保险责任", "（二）残疾保险责任"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-15", "product_id": 10, "query": "这个保险保哪几种意外风险", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第二部分 保险责任和责任免除", "第九条 保险责任"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-16", "product_id": 10, "query": "保险期间是多久", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第三部分 保险期间、保险金额和保险费", "第十一条 保险期间"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-17", "product_id": 10, "query": "保费没交够会怎么样", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第三部分 保险期间、保险金额和保险费", "第十二条 保险金额和保险费", "一、本保险合同保险金额由投保人与保险人在投保时约定。"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-18", "product_id": 10, "query": "酒后开车出险赔不赔", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第二部分 保险责任和责任免除", "第十条 责任免除"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-19", "product_id": 10, "query": "这份个人人身意外伤害保险（互联网）条款的注册号是多少？", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "acc-010-20", "product_id": 10, "query": "买这份保险时，都需要哪些书面材料才算合同的一部分？", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第一部分 基本条款", "第一条 保险合同构成"]], "source": "llm-generated", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-21", "product_id": 10, "query": "什么人可以当这份意外险的被保险人？", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第一部分 基本条款", "第二条 被保险人和投保人", "一、被保险人"]], "source": "llm-generated", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-22", "product_id": 10, "query": "这份保险必须由本人投保吗？别人能帮我买吗？", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第一部分 基本条款", "第二条 被保险人和投保人", "二、投保人"]], "source": "llm-generated", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-23", "product_id": 10, "query": "按第三条，受益人都有哪几种？", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第一部分 基本条款", "第三条 受益人"], ["个人人身意外伤害保险（互联网）条款", "第一部分 基本条款", "第三条 受益人", "一、身故保险金受益人"], ["个人人身意外伤害保险（互联网）条款", "第一部分 基本条款", "第三条 受益人", "二、残疾保险金受益人"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "acc-010-24", "product_id": 10, "query": "残疾保险金受益人默认是我本人吗？", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第一部分 基本条款", "第三条 受益人", "二、残疾保险金受益人"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "acc-010-25", "product_id": 10, "query": "故意没告知和因为重大过失没告知，处理结果一样吗？", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第一部分 基本条款", "第四条 如实告知"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "acc-010-26", "product_id": 10, "query": "搬家后没改保单地址，保险公司寄的通知还算送到我了吗？", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第一部分 基本条款", "第六条 合同变更"]], "source": "llm-generated", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-27", "product_id": 10, "query": "第九条保险责任里，猝死、疾病身故和自杀算不算意外伤害？", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第二部分 保险责任和责任免除", "第九条 保险责任"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "acc-010-28", "product_id": 10, "query": "第九条的（一）身故保险责任，意外发生后多久身故会赔？", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第二部分 保险责任和责任免除", "第九条 保险责任", "（一）身故保险责任"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "acc-010-29", "product_id": 10, "query": "酒后开车或者没有有效驾照时出了事故，还能拿到赔偿吗？", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第二部分 保险责任和责任免除", "第十条 责任免除"]], "source": "llm-generated", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-30", "product_id": 10, "query": "因不可抗力来不及通知保险公司，也会被当成没及时报案吗？", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第四部分 保险金的申请和给付", "第十三条 保险事故通知"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "acc-010-31", "product_id": 10, "query": "申请赔款时材料交不齐，保险公司会怎么处理？", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第四部分 保险金的申请和给付", "第十四条 保险金的申请"]], "source": "llm-generated", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-32", "product_id": 10, "query": "如果一时算不清到底该赔多少钱，会先赔已经能确定的部分吗？", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第四部分 保险金的申请和给付", "第十五条 保险金的给付"]], "source": "llm-generated", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-33", "product_id": 10, "query": "高风险运动包括哪些？潜水、滑雪都在里面吗？", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第五部分 其他事项", "第十六条 释义"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-001", "product_id": 7, "query": "第 1.1 条里的合同由哪些文件组成？", "expected_section_paths": [["第1章 您与我们的保险合同", "1.1 合同构成"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-002", "product_id": 7, "query": "第 1.2 条允许多大的人投保？", "expected_section_paths": [["第1章 您与我们的保险合同", "1.2 投保范围"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-003", "product_id": 7, "query": "第 1.3 条里，年龄或性别申报错了会怎么处理？", "expected_section_paths": [["第1章 您与我们的保险合同", "1.3 年龄性别错误的处理"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-004", "product_id": 7, "query": "第 1.4 条规定从什么时候开始承担责任？", "expected_section_paths": [["第1章 您与我们的保险合同", "1.4 合同成立与生效"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-005", "product_id": 7, "query": "第 1.5 条的保险期间有多长？", "expected_section_paths": [["第1章 您与我们的保险合同", "1.5 保险期间"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-006", "product_id": 7, "query": "第 1.6 条里，当年度保险金额每年按多少比例增长？", "expected_section_paths": [["第1章 您与我们的保险合同", "1.6 基本保险金额、当年度保险金额与申请减少基本保险金额"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-007", "product_id": 7, "query": "未成年人身故保险金是不是有总额上限？", "expected_section_paths": [["第1章 您与我们的保险合同", "1.7 未成年人身故保险金限制"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-008", "product_id": 7, "query": "如实告知义务没履行时，保险公司能解除合同吗？", "expected_section_paths": [["第1章 您与我们的保险合同", "1.8 明确说明与如实告知"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-009", "product_id": 7, "query": "合同解除权从知道解除事由起，是不是只有30日内行使才有效？", "expected_section_paths": [["第1章 您与我们的保险合同", "1.9 本公司合同解除权的限制"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-010", "product_id": 7, "query": "犹豫期有多久，期间退保能拿回全部保费吗？", "expected_section_paths": [["第1章 您与我们的保险合同", "1.10 犹豫期"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-011", "product_id": 7, "query": "第2.1条的保险责任是不是只在合同有效期内承担？", "expected_section_paths": [["第2章 保障范围", "2.1 保险责任"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-012", "product_id": 7, "query": "身故保险金里，18—41周岁的已交保险费按多少比例赔？", "expected_section_paths": [["第2章 保障范围", "2.1 保险责任", "1. 身故保险金"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-013", "product_id": 7, "query": "因合同约定的8种重大自然灾害受伤，180天内身故，额外那笔身故保险金怎么赔？", "expected_section_paths": [["第2章 保障范围", "2.1 保险责任", "2. 重大自然灾害意外身故保险金"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-014", "product_id": 7, "query": "被保险人两年内自杀，身故保险金会赔吗？", "expected_section_paths": [["第2章 保障范围", "2.2 责任免除"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-015", "product_id": 7, "query": "这份保单每年都会分红吗？", "expected_section_paths": [["第3章 红利", "3.1 红利的分配"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-016", "product_id": 7, "query": "红利可以选择现金领取、累积生息或者抵交保险费吗？", "expected_section_paths": [["第3章 红利", "3.2 红利的领取方式"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-017", "product_id": 7, "query": "我想把红利领取方式改成现金领取，该怎么申请？", "expected_section_paths": [["第3章 红利", "3.3 红利领取方式的变更"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-018", "product_id": 7, "query": "分期交费的话，每个约定的付款日都要交当期保费吗？", "expected_section_paths": [["第4章 保险费", "4.1 保险费的支付"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-019", "product_id": 7, "query": "分期交费晚交了，宽限期内出险能赔吗？欠的保费会从赔款里扣吗？", "expected_section_paths": [["第4章 保险费", "4.2 宽限期"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-020", "product_id": 7, "query": "保单年度内的现金价值怎么查？", "expected_section_paths": [["第5章 现金价值"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-021", "product_id": 7, "query": "保单贷款最多能借多少，能借多久？", "expected_section_paths": [["第6章 保单贷款"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-022", "product_id": 7, "query": "第二投保人怎么指定，需要什么手续？", "expected_section_paths": [["第7章 第二投保人"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-023", "product_id": 7, "query": "保单效力中止期间出险还赔吗？", "expected_section_paths": [["第8章 效力中止与恢复"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-024", "product_id": 7, "query": "知道保险事故后，必须在10天内通知保险公司吗？", "expected_section_paths": [["第9章 保险金的给付", "9.1 保险事故通知"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-025", "product_id": 7, "query": "身故保险金受益人能不能指定多个？不写份额的话怎么分？", "expected_section_paths": [["第9章 保险金的给付", "9.2 受益人"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-026", "product_id": 7, "query": "申请身故保险金要准备哪些证明和资料？", "expected_section_paths": [["第9章 保险金的给付", "9.3 保险金申请"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-027", "product_id": 7, "query": "保险金给付申请提交后，复杂情况最长多久能出核定结果？", "expected_section_paths": [["第9章 保险金的给付", "9.4 保险金给付"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-028", "product_id": 7, "query": "申请身故保险金时，保险公司有权做司法鉴定吗？", "expected_section_paths": [["第9章 保险金的给付", "9.5 司法鉴定"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-029", "product_id": 7, "query": "被法院宣告死亡后，身故保险金按哪个日期计算？", "expected_section_paths": [["第9章 保险金的给付", "9.6 宣告死亡处理"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-030", "product_id": 7, "query": "有欠交保险费或保单贷款时，给付保险金会先扣掉吗？", "expected_section_paths": [["第10章 未还款项"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-031", "product_id": 7, "query": "联系方式变更要书面通知吗，没通知会怎么样？", "expected_section_paths": [["第11章 保险合同的变更", "11.1 联系方式变更"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-032", "product_id": 7, "query": "合同内容变更要怎么办理？", "expected_section_paths": [["第11章 保险合同的变更", "11.2 合同内容变更"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-033", "product_id": 7, "query": "转换年金权益要满足哪些条件？", "expected_section_paths": [["第12章 转换年金权益"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-034", "product_id": 7, "query": "保单分期缴费交不起了，能不能不交以后的钱，把保单额度调小继续有效？", "expected_section_paths": [["第13章 减额交清"]], "source": "llm-generated", "verified": true, "query_type": "semantic"}
+{"id": "lif-035", "product_id": 7, "query": "我要解除合同，通知书交上去后保单从什么时候失效？", "expected_section_paths": [["第14章 合同效力的终止", "14.1 您解除合同的手续及风险"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-036", "product_id": 7, "query": "合同终止有哪些情况？", "expected_section_paths": [["第14章 合同效力的终止", "14.2 合同终止"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-037", "product_id": 7, "query": "保险合同有争议时，协商、仲裁和诉讼到底怎么选？", "expected_section_paths": [["第15章 争议处理"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-038", "product_id": 7, "query": "周岁具体怎么算？", "expected_section_paths": [["第16章 释义", "16.1 周岁"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-039", "product_id": 7, "query": "到底有哪八种情况算重大自然灾害？", "expected_section_paths": [["第16章 释义", "16.6 重大自然灾害"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-040", "product_id": 7, "query": "什么情况下才算意外伤害事故？", "expected_section_paths": [["第16章 释义", "16.7 意外伤害事故"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "lif-041", "product_id": 7, "query": "什么情况下会被算作酒后驾驶？", "expected_section_paths": [["第16章 释义", "16.9 酒后驾驶"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "acc-010-101", "product_id": 10, "query": "出险了接下来该做什么", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第四部分 保险金的申请和给付", "第十三条 保险事故通知"], ["个人人身意外伤害保险（互联网）条款", "第四部分 保险金的申请和给付", "第十四条 保险金的申请"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-102", "product_id": 10, "query": "我想退保能退回来多少钱", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第一部分 基本条款", "第七条 合同解除与终止"], ["个人人身意外伤害保险（互联网）条款", "第五部分 其他事项", "第十六条 释义"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "acc-010-103", "product_id": 10, "query": "被车撞了受伤算不算意外能赔吗", "expected_section_paths": [["个人人身意外伤害保险（互联网）条款", "第二部分 保险责任和责任免除", "第九条 保险责任"], ["个人人身意外伤害保险（互联网）条款", "第二部分 保险责任和责任免除", "第十条 责任免除"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "lif-007-101", "product_id": 7, "query": "买完多久可以退保", "expected_section_paths": [["第1章 您与我们的保险合同", "1.10 犹豫期"], ["第14章 合同效力的终止", "14.1 您解除合同的手续及风险"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "lif-007-102", "product_id": 7, "query": "出险之后我该做什么", "expected_section_paths": [["第9章 保险金的给付", "9.1 保险事故通知"], ["第9章 保险金的给付", "9.3 保险金申请"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "lif-007-103", "product_id": 7, "query": "身故了能赔多少钱", "expected_section_paths": [["第2章 保障范围", "2.1 保险责任", "1. 身故保险金"], ["第1章 您与我们的保险合同", "1.6 基本保险金额、当年度保险金额与申请减少基本保险金额"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "lif-007-104", "product_id": 7, "query": "保费交不起了还能继续保吗", "expected_section_paths": [["第4章 保险费", "4.2 宽限期"], ["第13章 减额交清"], ["第8章 效力中止与恢复"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "lif-007-105", "product_id": 7, "query": "保险公司拖着不赔我能怎么办", "expected_section_paths": [["第9章 保险金的给付", "9.4 保险金给付"], ["第15章 争议处理"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "lif-007-106", "product_id": 7, "query": "保单失效了怎么恢复效力", "expected_section_paths": [["第8章 效力中止与恢复"], ["第2章 保障范围", "2.1 保险责任"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "lif-007-107", "product_id": 7, "query": "急需用钱能把保单拿去贷款吗", "expected_section_paths": [["第6章 保单贷款"], ["第5章 现金价值"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-001", "product_id": 6, "query": "住院治疗的钱能报吗", "expected_section_paths": [["第二部分 保障内容", "第六条 保险责任", "（一）一般医疗及外购药械费用医疗保险金（必选）", "1. 住院医疗费用"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-002", "product_id": 6, "query": "门诊做个手术能报销吗", "expected_section_paths": [["第二部分 保障内容", "第六条 保险责任", "（一）一般医疗及外购药械费用医疗保险金（必选）", "3. 门诊手术医疗费用"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-003", "product_id": 6, "query": "住院前后的门诊复查费用能报吗", "expected_section_paths": [["第二部分 保障内容", "第六条 保险责任", "（一）一般医疗及外购药械费用医疗保险金（必选）", "4. 住院前后门急诊医疗费用"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-004", "product_id": 6, "query": "在院外自己买的药能报吗", "expected_section_paths": [["第二部分 保障内容", "第六条 保险责任", "（一）一般医疗及外购药械费用医疗保险金（必选）", "5. 外购药品及外购医疗器械费用"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-005", "product_id": 6, "query": "得了大病住院治疗能报多少", "expected_section_paths": [["第二部分 保障内容", "第六条 保险责任", "（二）重大疾病医疗及外购药械费用医疗保险金（必选）", "1. 重大疾病住院医疗费用"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-006", "product_id": 6, "query": "癌症用的靶向药能报吗", "expected_section_paths": [["第二部分 保障内容", "第六条 保险责任", "（四）特定药品费用医疗保险金（必选）", "1. 恶性肿瘤——重度院外特定药品费用及恶性肿瘤——重度特定药品基因检测费用"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-007", "product_id": 6, "query": "质子重离子治疗能报销吗", "expected_section_paths": [["第二部分 保障内容", "第六条 保险责任", "（五）恶性肿瘤先进疗法医疗保险金（必选）", "1. 恶性肿瘤质子重离子医疗费用"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-008", "product_id": 6, "query": "大病要去外地治，交通费和住宿费谁出", "expected_section_paths": [["第二部分 保障内容", "第六条 保险责任", "（六）重大疾病异地转诊公共交通费用及住宿费用保险金（必选）"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-009", "product_id": 6, "query": "住院请护工的钱能报吗", "expected_section_paths": [["第二部分 保障内容", "第六条 保险责任", "（七）重大疾病住院护工费用保险金（必选）"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-010", "product_id": 6, "query": "普通门诊看病能报销吗", "expected_section_paths": [["第二部分 保障内容", "第六条 保险责任", "（八）一般门急诊医疗及外购药械费用医疗保险金（可选）", "1. 一般门急诊医疗费用"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-011", "product_id": 6, "query": "这份保险的免赔额是多少", "expected_section_paths": [["第二部分 保障内容", "第七条 保险金额、费用补偿、免赔额、给付比例", "（三）免赔额"]], "source": "human-written", "verified": true, "query_type": "exact"}
+{"id": "med-006-012", "product_id": 6, "query": "我没交医保的话怎么赔", "expected_section_paths": [["第二部分 保障内容", "第七条 保险金额、费用补偿、免赔额、给付比例", "（四）未获得基本医疗保险或公费医疗补偿的赔付"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-013", "product_id": 6, "query": "买完多久可以全额退保", "expected_section_paths": [["第二部分 保障内容", "第八条 犹豫期"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-014", "product_id": 6, "query": "明年还能接着保吗", "expected_section_paths": [["第二部分 保障内容", "第十条 保险期间与不保证续保"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-015", "product_id": 6, "query": "保险公司多久必须把赔款给我", "expected_section_paths": [["第三部分 保险人的义务", "第十三条 保险金的给付"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-016", "product_id": 6, "query": "理赔材料不齐会通知我补交吗", "expected_section_paths": [["第三部分 保险人的义务", "第十四条 索赔资料不完整通知"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-017", "product_id": 6, "query": "保费要怎么交", "expected_section_paths": [["第四部分 投保人、被保险人义务", "第十五条 交费义务"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-018", "product_id": 6, "query": "投保时没说的病出险会赔吗", "expected_section_paths": [["第四部分 投保人、被保险人义务", "第十六条 如实告知"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-019", "product_id": 6, "query": "换了工作要不要通知保险公司", "expected_section_paths": [["第四部分 投保人、被保险人义务", "第十九条 职业或工种的变更"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-020", "product_id": 6, "query": "出险后多久要报案", "expected_section_paths": [["第四部分 投保人、被保险人义务", "第二十一条 保险事故通知义务"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-021", "product_id": 6, "query": "我不想要了可以退保吗", "expected_section_paths": [["第六部分 保险合同的解除、终止和争议处理", "第二十三条 合同的解除"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-022", "product_id": 6, "query": "保险金诉讼时效是几年", "expected_section_paths": [["第六部分 保险合同的解除、终止和争议处理", "第二十五条 诉讼时效期间"]], "source": "human-written", "verified": true, "query_type": "exact"}
+{"id": "med-006-023", "product_id": 6, "query": "等待期是什么意思", "expected_section_paths": [["第七部分 释义", "四、等待期"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-024", "product_id": 6, "query": "什么算住院", "expected_section_paths": [["第七部分 释义", "七、住院"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "med-006-025", "product_id": 6, "query": "条款里说的医院是怎么定义的", "expected_section_paths": [["第七部分 释义", "五、医院"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-001", "product_id": 1, "query": "保多少钱", "expected_section_paths": [["1. 我们保什么", "1.1 基本保险金额"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-002", "product_id": 1, "query": "孩子没成年就去世，保额有限制吗", "expected_section_paths": [["1. 我们保什么", "1.2 未成年人身故保险金限制"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-003", "product_id": 1, "query": "这份保险保多久", "expected_section_paths": [["1. 我们保什么", "1.3 保险期间"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-004", "product_id": 1, "query": "等待期是多久", "expected_section_paths": [["1. 我们保什么", "1.4 等待期"]], "source": "human-written", "verified": true, "query_type": "exact"}
+{"id": "cri-001-005", "product_id": 1, "query": "等待期内确诊重疾能赔吗", "expected_section_paths": [["1. 我们保什么", "1.4 等待期"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-006", "product_id": 1, "query": "哪些情况是不赔的", "expected_section_paths": [["2. 我们不保什么", "2.1 责任免除"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-007", "product_id": 1, "query": "保费怎么交", "expected_section_paths": [["3. 如何交纳保险费", "3.1 保险费的交纳"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-008", "product_id": 1, "query": "保费晚交了会怎么样", "expected_section_paths": [["3. 如何交纳保险费", "3.2 宽限期"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-009", "product_id": 1, "query": "保单失效了怎么恢复", "expected_section_paths": [["4. 合同效力的中止及恢复", "4.2 效力恢复"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-010", "product_id": 1, "query": "保险金受益人能指定几个", "expected_section_paths": [["5. 如何领取保险金", "5.1 受益人"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-011", "product_id": 1, "query": "出险后多久要通知保险公司", "expected_section_paths": [["5. 如何领取保险金", "5.2 保险事故通知"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-012", "product_id": 1, "query": "理赔要准备哪些材料", "expected_section_paths": [["5. 如何领取保险金", "5.3 保险金申请"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-013", "product_id": 1, "query": "保险公司多久必须把钱赔给我", "expected_section_paths": [["5. 如何领取保险金", "5.4 保险金给付"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-014", "product_id": 1, "query": "保险金诉讼时效是几年", "expected_section_paths": [["5. 如何领取保险金", "5.5 诉讼时效"]], "source": "human-written", "verified": true, "query_type": "exact"}
+{"id": "cri-001-015", "product_id": 1, "query": "买完多久可以全额退", "expected_section_paths": [["6. 如何退保", "6.1 犹豫期"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-016", "product_id": 1, "query": "过了犹豫期想退保怎么办", "expected_section_paths": [["6. 如何退保", "6.2 您解除合同的手续及风险"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-017", "product_id": 1, "query": "投保时没说的病会赔吗", "expected_section_paths": [["7. 其他需要关注的事项", "7.4 明确说明与如实告知"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-018", "product_id": 1, "query": "年龄填错了会怎么处理", "expected_section_paths": [["7. 其他需要关注的事项", "7.6 年龄性别错误"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-019", "product_id": 1, "query": "保单上还有欠款会怎么样", "expected_section_paths": [["7. 其他需要关注的事项", "7.7 未还款项"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-020", "product_id": 1, "query": "和保险公司有争议怎么办", "expected_section_paths": [["7. 其他需要关注的事项", "7.10 争议处理"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-021", "product_id": 1, "query": "合同什么情况下会终止", "expected_section_paths": [["7. 其他需要关注的事项", "7.11 合同终止"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-022", "product_id": 1, "query": "哪些算重度疾病", "expected_section_paths": [["8. 疾病定义", "8.1 重度疾病"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-023", "product_id": 1, "query": "哪些算中度疾病", "expected_section_paths": [["8. 疾病定义", "8.2 中度疾病"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-024", "product_id": 1, "query": "哪些算轻度疾病", "expected_section_paths": [["8. 疾病定义", "8.3 轻度疾病"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-025", "product_id": 1, "query": "什么算意外伤害", "expected_section_paths": [["9. 释义", "9.1 意外伤害"]], "source": "human-written", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-026", "product_id": 1, "query": "必选责任具体包括哪些？", "expected_section_paths": [["1. 我们保什么", "1.5 保险责任", "1.5.1 必选责任"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "cri-001-027", "product_id": 1, "query": "首次重度疾病保险金按什么金额赔？", "expected_section_paths": [["1. 我们保什么", "1.5 保险责任", "1.5.1 必选责任", "1.5.1.1 首次重度疾病保险金"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "cri-001-028", "product_id": 1, "query": "中度疾病保险金按基本保险金额的多少比例赔？", "expected_section_paths": [["1. 我们保什么", "1.5 保险责任", "1.5.1 必选责任", "1.5.1.2 中度疾病保险金"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "cri-001-029", "product_id": 1, "query": "轻度疾病保险金按基本保险金额的多少比例赔？", "expected_section_paths": [["1. 我们保什么", "1.5 保险责任", "1.5.1 必选责任", "1.5.1.3 轻度疾病保险金"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "cri-001-030", "product_id": 1, "query": "首次重度疾病意外保险金能赔基本保额的多少？", "expected_section_paths": [["1. 我们保什么", "1.5 保险责任", "1.5.1 必选责任", "1.5.1.4 首次重度疾病意外保险金"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "cri-001-031", "product_id": 1, "query": "重度疾病豁免保险费会把确诊前欠交的保费和利息也免掉吗？", "expected_section_paths": [["1. 我们保什么", "1.5 保险责任", "1.5.1 必选责任", "1.5.1.7 重度疾病豁免保险费"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "cri-001-032", "product_id": 1, "query": "轻度疾病豁免保险费是从确诊日之后才开始免除后续保费吗？", "expected_section_paths": [["1. 我们保什么", "1.5 保险责任", "1.5.1 必选责任", "1.5.1.9 轻度疾病豁免保险费"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "cri-001-033", "product_id": 1, "query": "首次特定疾病保险金能赔基本保额的多少？", "expected_section_paths": [["1. 我们保什么", "1.5 保险责任", "1.5.1 必选责任", "1.5.1.10 首次特定疾病保险金"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "cri-001-034", "product_id": 1, "query": "首次罕见疾病保险金能赔基本保额的多少？", "expected_section_paths": [["1. 我们保什么", "1.5 保险责任", "1.5.1 必选责任", "1.5.1.11 首次罕见疾病保险金"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "cri-001-035", "product_id": 1, "query": "可选责任是不是都要另外投保，没写在保单上会赔吗？", "expected_section_paths": [["1. 我们保什么", "1.5 保险责任", "1.5.2 可选责任"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "cri-001-036", "product_id": 1, "query": "第二次重度疾病保险金要隔多久才能领，赔付比例是多少？", "expected_section_paths": [["1. 我们保什么", "1.5 保险责任", "1.5.2 可选责任", "1.5.2.1 多次重度疾病保险金"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "cri-001-037", "product_id": 1, "query": "首次恶性肿瘤——重度额外给付保险金要等多久，能给多少？", "expected_section_paths": [["1. 我们保什么", "1.5 保险责任", "1.5.2 可选责任", "1.5.2.4 恶性肿瘤——重度额外给付保险金"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "cri-001-038", "product_id": 1, "query": "首次重度疾病陪护保险金一次发多少，最多能发几次？", "expected_section_paths": [["1. 我们保什么", "1.5 保险责任", "1.5.2 可选责任", "1.5.2.5 首次疾病陪护保险金"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "cri-001-039", "product_id": 1, "query": "喝酒开车或者没驾照开车出了事，保险还会赔吗？", "expected_section_paths": [["2. 我们不保什么", "2.1 责任免除"]], "source": "llm-generated", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-040", "product_id": 1, "query": "保险因为欠费被停掉后，这期间出险能赔吗？", "expected_section_paths": [["4. 合同效力的中止及恢复", "4.1 效力中止"]], "source": "llm-generated", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-041", "product_id": 1, "query": "要是一直没补交保费、也没和保险公司谈好，超过两年会怎么样？", "expected_section_paths": [["4. 合同效力的中止及恢复", "4.2 效力恢复"]], "source": "llm-generated", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-042", "product_id": 1, "query": "申请全残保险金要准备哪些材料，必须提供原件吗？", "expected_section_paths": [["5. 如何领取保险金", "5.3 保险金申请"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "cri-001-043", "product_id": 1, "query": "如果赔款金额一时定不下来，会先给我付一部分吗？", "expected_section_paths": [["5. 如何领取保险金", "5.4 保险金给付"]], "source": "llm-generated", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-044", "product_id": 1, "query": "过了犹豫期再退保会不会有损失？", "expected_section_paths": [["6. 如何退保"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "cri-001-045", "product_id": 1, "query": "第 7.1 条说的合同构成包括哪些文件？", "expected_section_paths": [["7. 其他需要关注的事项", "7.1 合同构成"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "cri-001-046", "product_id": 1, "query": "第 7.3 条里的投保年龄，是按被保险人申请当时的周岁算吗？", "expected_section_paths": [["7. 其他需要关注的事项", "7.3 投保年龄"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "cri-001-047", "product_id": 1, "query": "保险公司知道可以解约的事由后，超过30日没解约会怎样？", "expected_section_paths": [["7. 其他需要关注的事项", "7.5 我们合同解除权的限制"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "cri-001-048", "product_id": 1, "query": "性别填错导致保费交少了，出险后按什么比例赔？", "expected_section_paths": [["7. 其他需要关注的事项", "7.6 年龄性别错误"]], "source": "llm-generated", "verified": true, "query_type": "semantic"}
+{"id": "cri-001-049", "product_id": 1, "query": "合同里的特定疾病一共有多少种？", "expected_section_paths": [["8. 疾病定义", "8.4 特定疾病"]], "source": "llm-generated", "verified": true, "query_type": "exact"}
+{"id": "cri-001-050", "product_id": 1, "query": "合同说的20种罕见疾病具体包括哪些？", "expected_section_paths": [["8. 疾病定义", "8.5 罕见疾病"]], "source": "llm-generated", "verified": true, "query_type": "exact"}

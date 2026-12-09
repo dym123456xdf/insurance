@@ -1,0 +1,15 @@
+# 评测报告不进 git。
+#
+# 报告里含逐条用例明细与召回的条款正文片段——这些是**数据**，既不该进版本库
+# （条款正文的分发范围受 rag-embedding spec 的「不出本机」约束），
+# 也只需要在 CI 里留一份 artifact 追溯（见 openspec 变更 add-rag-retrieval-eval 的 D10）。
+#
+# 注意：data/eval/fixtures/ 与 data/eval/golden_set.jsonl **要进 git**——
+# 它们是评测的固化输入与标注，没有它们评测在 CI 里根本跑不起来。
+data/eval/reports/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/

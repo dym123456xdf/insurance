@@ -1,0 +1,42 @@
+{
+  "fixtures": {
+    "1": {
+      "product_id": 1,
+      "file": "1.md",
+      "sha256": "01e1d29a6503994ecce6801e7fd2182e0c0b36266edbefdd2ddfaaf57c84c580",
+      "product_name": "达尔文宝贝计划12号",
+      "category": "critical_illness",
+      "chars": 67814,
+      "source": "llm-optimized",
+      "truncated": false,
+      "raw_chars": 75618
+    },
+    "6": {
+      "product_id": 6,
+      "file": "6.md",
+      "sha256": "3e37209d2cdb6009d5fe722d98669ab85fee30b950142acbda6b03a52e080db9",
+      "product_name": "众安尊享e生百万医疗险2026版",
+      "category": "medical",
+      "chars": 65436,
+      "source": "llm-optimized",
+      "truncated": false,
+      "raw_chars": 66280
+    },
+    "7": {
+      "product_id": 7,
+      "file": "7.md",
+      "sha256": "62e55c2a21d77b7e1af9829594777e74a27fa541c0a74dfde8729e8debc2a067",
+      "product_name": "中英人寿福满佳C款（悦享版）",
+      "category": "life",
+      "chars": 10600
+    },
+    "10": {
+      "product_id": 10,
+      "file": "10.md",
+      "sha256": "966189426712ced45229b0116da76068731b7a7329284eee2b50c1d3f9ed0d54",
+      "product_name": "太平洋小蜜蜂6号综合意外险",
+      "category": "accident",
+      "chars": 6922
+    }
+  }
+}

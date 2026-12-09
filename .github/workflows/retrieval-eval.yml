@@ -1,0 +1,241 @@
+name: retrieval-eval
+
+# 本仓库的第一个 CI 工作流：跑 RAG 检索评测，指标不达标就让构建失败。
+#
+# 职责边界（重要）：它测的是**检索质量**（召回了没有、排得对不对），
+# **不测答案质量**（是否 grounded、是否幻觉）——生成侧评测是另一件事。
+on:
+  push:
+    branches: [main]
+    paths:
+      - "agent-service/app/rag/**"
+      - "agent-service/app/core/config.py"
+      - "agent-service/evals/**"
+      - "agent-service/data/eval/**"
+      - ".github/workflows/retrieval-eval.yml"
+  pull_request:
+    paths:
+      - "agent-service/app/rag/**"
+      - "agent-service/app/core/config.py"
+      - "agent-service/evals/**"
+      - "agent-service/data/eval/**"
+      - ".github/workflows/retrieval-eval.yml"
+  workflow_dispatch:
+
+jobs:
+  retrieval-eval:
+    runs-on: ubuntu-latest
+    # 整个 job 的时长上限。超时即失败（不是跳过）。
+    #
+    # 时长预算（按 CI 机器比本机慢 3 倍估）：
+    #   Milvus 冷启动（含 start_period 90s）  ≈ 2 min
+    #   拉 bge-m3（约 1.2GB）                 ≈ 3 min
+    #   下载 GGUF 权重（约 606MiB）            ≈ 3 min
+    #   llama-server 加载模型                 ≈ 2 min
+    #   fixture 入库（770 个子块的 embedding） ≈ 4 min
+    #   跑评测（159 条用例，重排是大头）       ≈ 12 min
+    #   ------------------------------------------
+    #   合计                                  ≈ 26 min（上限 30 min）
+    #
+    # **余量不大**：评测集再大、CI 机器再慢，就该把这个上限调高，
+    # 或者把评测集裁小。超时即失败是刻意的（"跑不起来"和"跑过了"必须区分开）。
+    timeout-minutes: 30
+
+    env:
+      # ---- 应用配置（评测跑在本机 runner 上，容器端口都映射到宿主机）----
+      APP_NAME: insurance-agent
+      LOGGING_LEVEL: INFO
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_NAME: insurance
+      DB_USER: insurance
+      DB_PASSWORD: insurance123
+      MILVUS_URL: http://127.0.0.1:19530
+      EMBEDDING_MODEL: bge-m3
+      EMBEDDING_DIMENSIONS: 1024
+      RERANK_ENABLED: "true"
+      RERANK_BASE_URL: http://127.0.0.1:8081
+      RERANK_MODEL: bge-reranker-v2-m3
+      # CI 机器比本机慢，重排超时放宽（宁可等，不要静默降级——降级会让
+      # 评测结果不可比，报告里会记降级率）
+      RERANK_TIMEOUT: 120
+      RERANK_TOP_N: 30
+      RECALL_TOP_K: 50
+      RRF_K: 60
+      QUERY_REWRITE_ENABLED: "false"
+      # 门禁阈值。来自 2026-12-09 的基线实测（159 条用例 / 4 个产品）：
+      # hit_rate@5 = 0.9925、MRR@5 = 0.9185，各留了余量。
+      # 真正起作用的是 MRR —— hit_rate 在召回这一项上接近饱和。
+      EVAL_MIN_HIT_RATE_AT_5: "0.95"
+      EVAL_MIN_MRR_AT_5: "0.88"
+      # RAGPipeline 的构造会建一个 MiniMax 聊天模型客户端（评测路径不调用它，
+      # 但构造时 api_key 为空会直接抛错）。这里给一个占位 key：评测**不会**
+      # 真的调云端模型——条款内容来自仓库里的 fixture，不走 MinerU、不走 LLM。
+      MINIMAX_API_KEY: ci-not-used
+      MINIMAX_BASE_URL: https://api.minimax.chat/v1
+      CHAT_MODEL: MiniMax-M3.1-Flash
+      MINERU_TOKEN: ci-not-used
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 uv 与 Python
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: "agent-service/uv.lock"
+
+      - name: 安装 Python 3.14
+        run: |
+          uv python install 3.14
+          echo "UV_PYTHON=3.14" >> "$GITHUB_ENV"
+
+      - name: 安装依赖
+        working-directory: agent-service
+        run: |
+          # pyproject 里配的是清华镜像，GitHub runner 上改用官方 PyPI 更稳
+          uv sync --frozen --no-dev --default-index https://pypi.org/simple
+          .venv/bin/python -V
+
+      # ---------------- 基础设施 ----------------
+
+      - name: 准备 Milvus 用户配置
+        # deploy/milvus/user.yaml 不进 git（可能含本机路径与凭据），
+        # CI 里用提交进仓库的样例复制一份。
+        run: cp deploy/milvus/user.yaml.example deploy/milvus/user.yaml
+
+      - name: 启动 PostgreSQL 与 Milvus
+        # 复用仓库现成的编排，不另写一套（另写会漂移）。
+        # attu 是 UI，CI 不需要，**不启**。
+        run: |
+          docker compose -f deploy/docker-compose.yml up -d postgres etcd minio milvus
+
+      - name: 等待 PostgreSQL 就绪
+        run: |
+          for i in $(seq 1 30); do
+            if docker exec postgres pg_isready -U insurance -d insurance >/dev/null 2>&1; then
+              echo "PostgreSQL 就绪（第 ${i} 次探测）"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::PostgreSQL 在 60 秒内没有就绪"
+          docker compose -f deploy/docker-compose.yml logs postgres
+          exit 1
+
+      - name: 等待 Milvus 就绪
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:9091/healthz >/dev/null 2>&1; then
+              echo "Milvus 健康检查通过（第 ${i} 次探测）"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Milvus 在 120 秒内没有通过健康检查"
+          docker compose -f deploy/docker-compose.yml logs milvus
+          exit 1
+
+      # ---------------- embedding 模型 ----------------
+
+      - name: 启动 Ollama
+        run: |
+          docker run -d --name ollama -p 11434:11434 ollama/ollama:latest
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
+              echo "Ollama 服务就绪"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Ollama 在 60 秒内没有就绪"
+          docker logs ollama
+          exit 1
+
+      - name: 拉取 bge-m3
+        # bge-m3 约 1.2GB。拉不下来 = 评测跑不了 = job 失败（不允许跳过）。
+        run: |
+          docker exec ollama ollama pull bge-m3
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:11434/api/tags | grep -q "bge-m3"; then
+              echo "bge-m3 已就绪"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::bge-m3 拉取后仍不可用"
+          exit 1
+
+      # ---------------- 重排模型 ----------------
+
+      - name: 下载重排模型权重（GGUF Q8_0）
+        run: |
+          mkdir -p models
+          URL_HF="https://huggingface.co/gpustack/bge-reranker-v2-m3-GGUF/resolve/main/bge-reranker-v2-m3-Q8_0.gguf"
+          URL_MIRROR="https://hf-mirror.com/gpustack/bge-reranker-v2-m3-GGUF/resolve/main/bge-reranker-v2-m3-Q8_0.gguf"
+          # 先试 HF 官方地址，失败则 fallback 到 hf-mirror。
+          # 两个源都失败 → **job 失败**，MUST NOT 跳过评测。
+          if ! curl -fL --retry 3 --retry-delay 5 -o models/bge-reranker-v2-m3-Q8_0.gguf "$URL_HF"; then
+            echo "HF 官方地址不可达，改用 hf-mirror"
+            curl -fL --retry 3 --retry-delay 5 -o models/bge-reranker-v2-m3-Q8_0.gguf "$URL_MIRROR"
+          fi
+          ls -lh models/
+
+      - name: 校验重排模型权重的 sha256
+        run: |
+          # 权重被替换/下载不全时，评测会静默地拿一个坏模型跑出奇怪的数字。
+          # 校验不过 = job 失败。
+          echo "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3  models/bge-reranker-v2-m3-Q8_0.gguf" | sha256sum -c -
+
+      - name: 启动 llama-server（重排）
+        run: |
+          # --embedding --pooling rank --reranking 三个缺一不可：
+          # --reranking 只开端点，--pooling rank 才让模型对 query-passage 对打分。
+          # --batch-size/--ubatch-size 2048 是必填项不是优化项：默认物理 batch
+          # 只有 512 tokens，超长 query+passage 对会直接 500
+          # 「input (519 tokens) is too large to process」，一个坏 pair 还会让整批失败。
+          docker run -d --name llama-server \
+            -p 8081:8081 \
+            -v "$PWD/models:/models:ro" \
+            ghcr.io/ggml-org/llama.cpp:server \
+            -m /models/bge-reranker-v2-m3-Q8_0.gguf \
+            --embedding --pooling rank --reranking \
+            --batch-size 2048 --ubatch-size 2048 \
+            --host 0.0.0.0 --port 8081
+
+      - name: 等待 llama-server 就绪
+        run: |
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8081/health | grep -q '"ok"'; then
+              echo "llama-server 健康检查通过（第 ${i} 次探测）"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::llama-server 在 180 秒内没有就绪"
+          docker logs llama-server
+          exit 1
+
+      # ---------------- 评测 ----------------
+
+      - name: 把条款 fixture 入库
+        # fixture 是**预解析好的条款 Markdown**（提交进仓库），
+        # 这一步只做切分 + 入库，不碰 MinerU、不需要密钥。
+        working-directory: agent-service
+        run: .venv/bin/python -m evals.fixtures_to_collection
+
+      - name: 跑检索评测
+        # 退出码非 0 = 指标不达标 = job 失败。报告写进 data/eval/reports/。
+        working-directory: agent-service
+        run: .venv/bin/python -m evals.run_retrieval_eval --skip-ingest
+
+      - name: 上传评测报告
+        # always()：指标不达标时报告也要留下来，否则最需要它的那次跑反而没证据。
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: retrieval-eval-report
+          path: agent-service/data/eval/reports/
+          retention-days: 14
+          if-no-files-found: warn
