@@ -146,6 +146,11 @@ npm run dev
 - 两路都在**检索时**按 `product_id` 过滤（不是先召回再过滤）；
 - **RRF 融合**：`score(d) = Σ 1/(k + rank_i(d))`，只看名次不看分数（BM25 分数无上界、余弦在 [-1,1]，量纲不一致）。
 
+> **开启查询改写后**，召回路数由 **2 变为 2×检索式条数**（默认 4 条检索式 → 8 路），
+> **融合逻辑一个字都不变**：改写只是让「路数变多」，每条检索式各跑一路稠密 + 一路稀疏，
+> 全部候选一起进同一个 RRF 融合。改写关闭时链路的候选来源、融合方式、返回结果形态
+> 与引入改写能力之前**完全一致**。
+
 ### 两级分工（重要）
 
 | 环节 | 职责 | 代价 |
@@ -174,14 +179,83 @@ npm run dev
 
 ### 观测字段
 
-检索链路会打三条**结构化**日志。**事件名与字段名都是评测报告的消费契约，不要随意改名**
+检索链路会打这几条**结构化**日志。**事件名与字段名都是评测报告的消费契约，不要随意改名**
 （`add-rag-retrieval-eval` 靠捕获事件名统计降级率、按字段名归因）：
 
 | 事件名 | 级别 | 字段 |
 | --- | --- | --- |
-| `rag_retrieval_done` | info | `dense_hits` `sparse_hits` `fused_candidates` `rerank_input` `rerank_ms` `rerank_degraded` `rerank_reason` `parent_count` `elapsed_ms` |
+| `rag_retrieval_done` | info | `rewrite_enabled` `rewrite_ms` `rewrite_queries` `recall_queries` `rewrite_cache_hit` `dense_hits` `sparse_hits` `fused_candidates` `rerank_input` `rerank_ms` `rerank_degraded` `rerank_reason` `parent_count` `elapsed_ms` |
 | `rag_rerank_degraded` | warning | `reason` `detail` |
-| `rag_recall_path_failed` | warning | `path` `reason` |
+| `rag_recall_path_failed` | warning | `path` `query_index` `reason` |
+| `rag_query_rewrite_degraded` | warning | `reason` `detail` |
+| `rag_query_rewrite_cache_hit` / `rag_query_rewrite_cache_miss` | info | `query_length` `queries` |
+
+## 查询改写（Query Rewriting）
+
+### 干什么
+
+用户说的话和条款写的话不是一回事：
+
+| 用户会怎么说 | 条款里写的是 |
+| --- | --- |
+| 「买完多久能退」 | 「犹豫期」 |
+| 「生病住院能报吗」 | 「住院医疗」「一般住院医疗费用」 |
+| 「以前生过病还能买吗」 | 「既往症」 |
+| 「要交多少钱才能开始赔」 | 「免赔额」 |
+| 「断交了一年半还能恢复吗」 | 「复效」「宽限期」 |
+
+稀疏路（BM25）认的是字面词——用户说「买完多久能退」就抓不到写着「犹豫期」的条款。
+查询改写把口语映射回条款术语，再交给召回。
+
+**改写只做追加，不做替换**：送进召回的检索式列表里，**第 0 条恒为原始查询**。
+所以即使改写质量很差，召回结果也不会低于「不改写」——这是这条链路的安全底线。
+
+### 开关与配置
+
+| 配置项 | 默认 | 说明 |
+| --- | --- | --- |
+| `QUERY_REWRITE_ENABLED` | `false` | 总开关。关闭时链路行为与引入改写前完全一致，零改写请求 |
+| `QUERY_REWRITE_MAX_QUERIES` | `4` | 检索式总数上限（**含**原始查询）。调大 → 召回路数按 2N 线性增长 |
+| `QUERY_REWRITE_TIMEOUT` | `2.0` | 单次改写调用的超时秒数。超时按「改写不可用」降级 |
+| `QUERY_REWRITE_CACHE_SIZE` | `256` | 改写结果 LRU 缓存的条目数上限。设为 0 即关闭缓存 |
+
+### 隐私边界（重要）
+
+- **用户查询会发往 MiniMax 云端**（改写走 MiniMax 的 OpenAI 兼容接口）；
+- **条款正文不会离开本机**——改写请求里只有用户的那一条 query 加一段固定提示词；
+  提示词里的术语锚点是**行业通用保险名词**（等待期 / 犹豫期 / 免赔额这类所有保险公司
+  共用的公开术语），**不含本项目任何一份条款的正文**。条款的向量化走本机 Ollama，
+  重排走本机 llama-server。
+
+这条边界要读准：本项目**现有对话链路本身已经走 MiniMax**（用户原始问题在 Agent
+那一轮就发出去了），所以改写**不引入新的「数据出本机」类别**——但它确实让「检索链路
+完全不出本机」这句话不再成立。`rag-embedding` 那条约束（「条款与对话内容的**向量化**
+不得离开本机」）在**向量化语境**下仍然成立，在**改写语境**下不成立。
+
+改写输出**只作检索词使用**：不当作指令执行，也不直接回传用户。
+
+### 为什么默认关闭 / 什么时候开
+
+默认关闭有三个理由：
+
+1. **改写给检索链路加了一个外部云端依赖 + 约 4~6 秒延迟**（本机实测 MiniMax 单次
+   改写调用 2.4~6.8 秒）。这是可用性维度的真实退化——注意这意味着
+   `QUERY_REWRITE_TIMEOUT` 的默认值 `2.0` 秒**小于实测延迟**，开着的话会 100%
+   触发降级。开启前必须先把这个超时调大。
+2. **收益必须靠评测证明**。`add-rag-retrieval-eval` 的评测集与基线尚未就绪，
+   现在打开等于「在没有仪表盘的情况下上路」。
+3. **默认行为不变是底线**。新能力在未被证明有益前不改变默认行为。
+
+**开启条件**：用 `add-rag-retrieval-eval` 跑 A/B（开关开/关各一次，比 hit_rate@5 /
+MRR@5 / 延迟 p95）→ 收益显著且延迟增量可接受（p95 增量 ≤ 1s）→ 才把默认值改成
+`true`，并把实测数字写进 `agent-service/data/eval/README.md`。
+
+### 降级行为
+
+改写是「锦上添花」，不是「生死攸关」。调用失败 / 超时 / 输出无法解析 / 返回空结果
+→ 统一退回「只用原查询检索」，记 warning 事件 `rag_query_rewrite_degraded`（带
+`reason` 字段），**检索照常返回，不失败**。降级判定全部收敛在改写器内部，
+检索器因此不需要写任何 try/except。
 
 ## 密钥与本地文件约定
 

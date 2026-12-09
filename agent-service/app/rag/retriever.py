@@ -1,20 +1,26 @@
-"""RAG 检索：多路召回 → RRF 融合 → cross-encoder 重排 → 父块展开。
+"""RAG 检索：查询改写 → 多路召回 → RRF 融合 → cross-encoder 重排 → 父块展开。
 
-链路（见 openspec 变更 `add-hybrid-retrieval-rrf-rerank` 的 design.md）：
+链路（见 openspec 变更 `add-hybrid-retrieval-rrf-rerank` 的 design.md，
+以及 `add-rag-query-rewriting` 的 design.md）：
 
 ```text
-    稠密路（bge-m3 向量）  ┐
-                           ├─→ RRF 融合(k=60) ─→ 截断(≤RERANK_TOP_N) ─→ cross-encoder 重排 ─→ 父块展开
-    稀疏路（BM25 全文）   ┘                        │
-                                               └─(重排不可用时)→ 直接用 RRF 序
+    查询改写（默认关闭）→ 检索式列表 [原查询, 改写式1, 改写式2, ...]
+                                              │
+    稠密路（bge-m3 向量）× N ┐                     │
+    稀疏路（BM25 全文）   × N ┴─→ RRF 融合(k=60) ─→ 截断(≤RERANK_TOP_N) ─→ cross-encoder 重排 ─→ 父块展开
+                                                        │
+                                                   └─(重排不可用时)→ 直接用 RRF 序
 ```
 
 **两级分工**（D8）：RRF 只负责「合并 + 去重 + 剪枝」，**不承诺**顺序质量；
 cross-encoder 是**唯一的提质环节**。两级串联，不是二选一。
 
+**查询改写只是让「路数变多」**：有 N 条检索式就召回 2N 路，融合逻辑一个字都不用改。
+改写关闭 / 降级时检索式列表就是 `[原查询]`，链路行为与引入改写能力之前**完全一致**。
+
 **可用性优先**：精排是"锦上添花"，不是"生死攸关"。重排服务没起来 / 超时 /
-返回异常 → 降级为 RRF 序，检索照常返回；某一路召回失败 → 跳过该路，用另一路
-继续。**任何一环出问题都不允许让整个检索失败**。
+返回异常 → 降级为 RRF 序，检索照常返回；某一路召回失败 → 跳过该路，用其余路
+继续；改写服务挂掉 → 退回只用原查询。**任何一环出问题都不允许让整个检索失败**。
 """
 
 from __future__ import annotations
@@ -31,11 +37,17 @@ from app.infra.database import AsyncSessionFactory
 from app.rag import fusion
 from app.rag.reranker import LlamaCppReranker, Reranker, RerankUnavailableError
 from app.rag.repository import ParentChunkRepository
+from app.rag.rewriter import QueryRewriter, get_query_rewriter, is_rewrite_enabled
 
 logger = get_logger(__name__)
 
 DENSE_FIELD = "dense"
 SPARSE_FIELD = "sparse"
+
+# 重排降级事件名。**单一来源**：事件名是评测报告的消费契约
+# （add-rag-retrieval-eval 的 D6 靠捕获它统计降级率），写成常量是为了
+# 「改名时不会漏改其中一处」——同一个字面量在代码里只出现这一次。
+EVENT_RERANK_DEGRADED = "rag_rerank_degraded"
 
 # 召回时取回的字段。`pk`（主键）由 Milvus 直接放在结果对象的 id 上，不需要额外声明。
 OUTPUT_FIELDS = ["text", "parent_id", "product_id"]
@@ -48,11 +60,15 @@ class ParentChunkRetriever:
         self,
         vector_store: Milvus,
         reranker: Reranker | None = None,
+        rewriter: QueryRewriter | None = None,
     ) -> None:
         self._vector_store = vector_store
         # 注入的 reranker（测试用）。不注入时**每次重排按当前配置创建**——
         # 配置在调用时才读，跟 rerank_enabled 保持一致，否则改配置不生效。
         self._reranker = reranker
+        # 注入的改写器（测试用）。不注入时按当前配置解析：关闭 → 空实现，
+        # 开启 → 全局单例（缓存必须跨调用存活）。
+        self._rewriter = rewriter
 
     def _get_reranker(self) -> Reranker:
         if self._reranker is not None:
@@ -62,6 +78,16 @@ class ParentChunkRetriever:
             model=settings.rag.rerank_model,
             timeout=settings.rag.rerank_timeout,
         )
+
+    def _get_rewriter(self) -> QueryRewriter:
+        """取改写器。
+
+        降级判定**全部在改写器内部**（见 `app/rag/rewriter.py`），所以这里拿到
+        的列表一定是「至少含原查询的合法列表」——本方法不需要写任何 try/except。
+        """
+        if self._rewriter is not None:
+            return self._rewriter
+        return get_query_rewriter()
 
     async def retrieve(self, query: str, k: int, product_id: int) -> list[Any]:
         """检索并返回最多 `k` 个父块。
@@ -73,28 +99,40 @@ class ParentChunkRetriever:
         """
         started = time.perf_counter()
 
-        # 1.多路召回（两路并行）
-        dense_chunks, sparse_chunks = await self._recall(query, product_id)
+        # 1.查询改写（关闭 / 降级时都是 [原查询]，链路行为与引入改写前一致）
+        rewrite_started = time.perf_counter()
+        rewriter = self._get_rewriter()
+        queries = await rewriter.rewrite(query)
+        rewrite_ms = round((time.perf_counter() - rewrite_started) * 1000)
 
-        # 2.RRF 融合 + 截断到重排候选上限
+        # 2.多路召回（N 条检索式 → 2N 路并行）
+        dense_lists, sparse_lists = await self._recall(queries, product_id)
+
+        # 3.RRF 融合 + 截断到重排候选上限
+        #    改写式与原查询在融合中**地位相同**：不引入任何按来源分支的权重。
         fused = fusion.rrf_fuse(
-            [dense_chunks, sparse_chunks],
+            [*dense_lists, *sparse_lists],
             k=settings.rag.rrf_k,
             top_n=settings.rag.rerank_top_n,
         )
 
-        # 3.重排（不可用时降级为 RRF 序）
+        # 4.重排（不可用时降级为 RRF 序）
         ordered, rerank_meta = await self._rerank(query, fused)
 
-        # 4.展开成父块
+        # 5.展开成父块
         parent_chunks = await self._expand_parents(ordered, k)
 
         # 日志事件名与字段名是评测报告的消费契约（见 tasks 7.6），
         # **不要随意改名**——评测按事件名捕获、按字段名归因
         logger.info(
             "rag_retrieval_done",
-            dense_hits=len(dense_chunks),
-            sparse_hits=len(sparse_chunks),
+            rewrite_enabled=is_rewrite_enabled(),
+            rewrite_ms=rewrite_ms,
+            rewrite_queries=len(queries),
+            recall_queries=len(queries),
+            rewrite_cache_hit=getattr(rewriter, "last_cache_hit", None),
+            dense_hits=sum(len(items) for items in dense_lists),
+            sparse_hits=sum(len(items) for items in sparse_lists),
             fused_candidates=len(fused),
             rerank_input=rerank_meta["input"],
             rerank_ms=rerank_meta["ms"],
@@ -107,18 +145,25 @@ class ParentChunkRetriever:
 
     async def _recall(
         self,
-        query: str,
+        queries: list[str],
         product_id: int,
-    ) -> tuple[list[fusion.Chunk], list[fusion.Chunk]]:
-        """两路并行召回；任一路失败只记录日志，不影响另一路。"""
-        results = await asyncio.gather(
-            asyncio.to_thread(self._search_dense, query, product_id),
-            asyncio.to_thread(self._search_sparse, query, product_id),
-            return_exceptions=True,
-        )
+    ) -> tuple[list[list[fusion.Chunk]], list[list[fusion.Chunk]]]:
+        """按检索式展开成 2N 路并行召回；任一路失败只记录日志，不影响其余路。
 
-        paths: dict[str, list[fusion.Chunk]] = {}
-        for path_name, result in zip(("dense", "sparse"), results):
+        每条检索式各跑一路稠密（向量）与一路稀疏（BM25）。**各路都保持
+        `product_id` 过滤**——改写产生的检索式不许绕过产品范围约束。
+        """
+        tasks: list[Any] = []
+        for query in queries:
+            tasks.append(asyncio.to_thread(self._search_dense, query, product_id))
+            tasks.append(asyncio.to_thread(self._search_sparse, query, product_id))
+
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+
+        dense_lists: list[list[fusion.Chunk]] = []
+        sparse_lists: list[list[fusion.Chunk]] = []
+        for index, result in enumerate(results):
+            path_name = DENSE_FIELD if index % 2 == 0 else SPARSE_FIELD
             if isinstance(result, BaseException):
                 # 取消信号要往外抛，不能被当成"这条路失败了"吞掉
                 if isinstance(result, asyncio.CancelledError):
@@ -126,12 +171,16 @@ class ParentChunkRetriever:
                 logger.warning(
                     "rag_recall_path_failed",
                     path=path_name,
+                    query_index=index // 2,
                     reason=str(result),
                 )
                 continue
-            paths[path_name] = result
+            if path_name == DENSE_FIELD:
+                dense_lists.append(result)
+            else:
+                sparse_lists.append(result)
 
-        return paths.get("dense", []), paths.get("sparse", [])
+        return dense_lists, sparse_lists
 
     def _search_dense(self, query: str, product_id: int) -> list[fusion.Chunk]:
         """稠密语义路：以查询向量检索。"""
@@ -237,10 +286,10 @@ class ParentChunkRetriever:
             meta["degraded"] = True
             meta["reason"] = str(exc)
             meta["ms"] = round((time.perf_counter() - started) * 1000)
-            # 事件名 `rag_rerank_degraded` 是评测变更（add-rag-retrieval-eval 的 D6）
+            # 事件名 `EVENT_RERANK_DEGRADED` 是评测变更（add-rag-retrieval-eval 的 D6）
             # 的前置契约：评测靠捕获这个事件统计降级率，不允许改。
             logger.warning(
-                "rag_rerank_degraded",
+                EVENT_RERANK_DEGRADED,
                 reason=str(exc),
                 detail="退回 RRF 排序",
             )
@@ -252,7 +301,7 @@ class ParentChunkRetriever:
             meta["degraded"] = True
             meta["reason"] = "重排服务返回空结果"
             logger.warning(
-                "rag_rerank_degraded",
+                EVENT_RERANK_DEGRADED,
                 reason=meta["reason"],
                 detail="退回 RRF 排序",
             )

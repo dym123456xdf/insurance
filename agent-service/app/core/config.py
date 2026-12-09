@@ -219,6 +219,36 @@ class RAGSettings(EnvSettings):
     # 60 是业界默认值。评测发现融合反而伤害召回时，调小它能削弱弱路的影响。
     rrf_k: int = Field(alias="RRF_K", default=60)
 
+    # --- 查询改写（query rewriting）---
+    #
+    # 干什么：把用户的口语提问（如「买完多久能退」）改写成条款术语检索式
+    # （如「犹豫期 退还保费」），让 BM25 与向量召回能抓到对应条款。
+    # 改写是**追加**不是替换——原查询永远保留在检索式列表的第 0 条，
+    # 所以改写质量差也不会让召回变差。
+
+    # 改写总开关。**默认关闭**。
+    # 打开后每次检索会多一次 MiniMax 云端调用（+约 0.5~1s 延迟、+一次调用成本），
+    # 而收益（hit_rate/MRR 提升）必须靠评测数据证明——见 add-rag-retrieval-eval。
+    # 评测证明有净收益且延迟可接受后才把它改成 true。
+    # 调大调小都不适用：它只有开/关两态，关掉时链路行为与引入改写前完全一致。
+    query_rewrite_enabled: bool = Field(alias="QUERY_REWRITE_ENABLED", default=False)
+
+    # 单次检索产出的检索式条数上限（**包含原始查询**，默认 4 = 原查询 + 3 条改写式）。
+    # 调大 → 覆盖更多种说法，但召回路数按 2N 线性增长（4 → 8 路），延迟与 Milvus
+    # 搜索次数同步上涨；调小 → 只保留最像样的几条改写式，召回变窄。
+    # 想控制延迟先调小它（2 = 只加 1 条改写式）。
+    query_rewrite_max_queries: int = Field(alias="QUERY_REWRITE_MAX_QUERIES", default=4)
+
+    # 单次改写调用的超时秒数。超时按「改写不可用」降级处理（只用原查询检索）。
+    # 调大 → 给慢响应更多机会，但慢的用户要等更久；调小 → 更早放弃、直接降级，
+    # 代价是丢掉改写收益。默认 2.0 秒：改写只是一层锦上添花，不值得让检索等它。
+    query_rewrite_timeout: float = Field(alias="QUERY_REWRITE_TIMEOUT", default=2.0)
+
+    # 改写结果缓存的条目数上限（query → 检索式列表）。
+    # 调大 → 重复问题更容易命中缓存（省一次云端调用）；调小 → 更容易穿透到模型。
+    # 设为 0 即关闭缓存。默认 256 条对普通问答量足够。
+    query_rewrite_cache_size: int = Field(alias="QUERY_REWRITE_CACHE_SIZE", default=256)
+
 
 class LoggingSettings(EnvSettings):
     """日志相关设置"""
