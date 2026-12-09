@@ -42,10 +42,16 @@
 
 ## 6. 评测 A/B 与默认值决策
 
-- [ ] 6.1 前置检查：`add-rag-retrieval-eval` 的评测集与运行器已就绪，且已跑出过一份基线报告。**若未就绪，本组任务不做**（不手工下结论）。验证：评测集文件存在且基线报告已生成
-- [ ] 6.2 跑 A/B：`QUERY_REWRITE_ENABLED=false` 跑一次评测、`true` 跑一次评测，对比 hit_rate@5、MRR@5、延迟 p50/p95。验证：两份报告都在，且能逐项对比
-- [ ] 6.3 判定：若 hit_rate@5 或 MRR@5 有**统计上明确**的提升且延迟增量在可接受范围（p95 增量 ≤ 1s）→ 把 `QUERY_REWRITE_ENABLED` 默认值改为 `true`；否则保持 `false`。**MUST NOT** 在 A/B 结论不明时把默认值改成 `true`。验证：配置项默认值与 6.2 的结论一致，且代码里能看出改动的理由注释
-- [ ] 6.4 无论结论如何，把 A/B 的实测数字写进 `agent-service/data/eval/README.md`（若该文件尚不存在则创建）。验证：README 里能查到两个开关状态下的四项指标数字与结论
+- [x] 6.1 前置检查：`add-rag-retrieval-eval` 的评测集与运行器已就绪，且已跑出过一份基线报告。**若未就绪，本组任务不做**（不手工下结论）。验证：评测集文件存在且基线报告已生成
+  - 验证结果：`data/eval/golden_set.jsonl`（159 条用例 / 4 产品）、`evals/run_retrieval_eval.py` 就绪；基线报告 `data/eval/reports/20261209-221247.json`（production 配置，hit_rate@5 = 0.9874）
+- [x] 6.2 跑 A/B：`QUERY_REWRITE_ENABLED=false` 跑一次评测、`true` 跑一次评测，对比 hit_rate@5、MRR@5、延迟 p50/p95。验证：两份报告都在，且能逐项对比
+  - 验证结果：关闭侧 = `20261209-221247.json`（production）；开启侧 = `20261209-230710.json`（`QUERY_REWRITE_ENABLED=true QUERY_REWRITE_TIMEOUT=15 --skip-ingest`）。**注意**：超时必须临时调到 15 秒——默认 2.0 秒 < 实测改写延迟（1.8~4.6 秒），不调大就 100% 降级，会得到假的「无收益」结论
+  - 实测：hit_rate@5 0.9874 → **1.0000**、recall@5 0.9696 → 0.9822、mrr@5 0.9041 → 0.9090、ndcg@10 0.9168 → 0.9215；p50 1609 → 5258 ms、**p95 2219 → 8719 ms（+6500 ms）**；改写降级 0/159
+- [x] 6.3 判定：若 hit_rate@5 或 MRR@5 有**统计上明确**的提升且延迟增量在可接受范围（p95 增量 ≤ 1s）→ 把 `QUERY_REWRITE_ENABLED` 默认值改为 `true`；否则保持 `false`。**MUST NOT** 在 A/B 结论不明时把默认值改成 `true`。验证：配置项默认值与 6.2 的结论一致，且代码里能看出改动的理由注释
+  - 判定：指标有明确提升（hit_rate@5 +0.0126，且救回的两条正是首轮核对里预测改写能解决的那两条），**但 p95 增量 6500 ms 是判据上限的 6.5 倍 → 判据不满足 → 保持 `default=False`**
+  - 理由注释：`app/core/config.py` 的 `query_rewrite_enabled` 上方已写明实测数字与判定；根 `README.md` 与 `.env.example` 同步更新
+- [x] 6.4 无论结论如何，把 A/B 的实测数字写进 `agent-service/data/eval/README.md`（若该文件尚不存在则创建）。验证：README 里能查到两个开关状态下的四项指标数字与结论
+  - 验证结果：`agent-service/data/eval/README.md` 新增「查询改写 A/B 实测（2026-12-09）」小节，含两边的四项指标 + 延迟 + 降级率、复现命令、逐用例变化表与结论
 
 ## 7. 文档
 

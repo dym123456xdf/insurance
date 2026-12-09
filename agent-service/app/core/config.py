@@ -231,6 +231,14 @@ class RAGSettings(EnvSettings):
     # 而收益（hit_rate/MRR 提升）必须靠评测数据证明——见 add-rag-retrieval-eval。
     # 评测证明有净收益且延迟可接受后才把它改成 true。
     # 调大调小都不适用：它只有开/关两态，关掉时链路行为与引入改写前完全一致。
+    #
+    # **为什么默认仍然是 false（2026-12-09 实测，tasks 6.3 的判定）**：
+    # A/B 跑完了——开关打开后 hit_rate@5 从 0.9874 涨到 **1.0000**（基线里唯一两条
+    # 召不回的用例「理赔要准备哪些材料」「先予支付一部分」都被救回来了），
+    # **但检索 p95 从 2219ms 涨到 8719ms（+6500ms）**——
+    # 判据是「延迟增量 ≤ 1s」，实测是它的 6.5 倍，**判据不满足 → 保持 false**。
+    # 详细数字见 `agent-service/data/eval/README.md` 的「查询改写 A/B 实测」。
+    # 要打开的话，先把 `query_rewrite_timeout` 调到 ≥ 15 秒，否则 100% 降级。
     query_rewrite_enabled: bool = Field(alias="QUERY_REWRITE_ENABLED", default=False)
 
     # 单次检索产出的检索式条数上限（**包含原始查询**，默认 4 = 原查询 + 3 条改写式）。
