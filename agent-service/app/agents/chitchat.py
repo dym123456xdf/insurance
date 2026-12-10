@@ -26,7 +26,7 @@ class ChitchatState(InsuranceAgentState):
 
 # 2.定义Workflow
 
-MAX_COUNT = 2   # 最大闲聊轮次
+MAX_COUNT = 3   # 最大闲聊轮次
 
 class ChitChatWorkflow:
 

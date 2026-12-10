@@ -4,13 +4,17 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from app.agents.schemas import InsuranceAgentContext
-from app.core.exceptions import BusinessException
-from app.infra.database import AsyncSessionFactory
+from app.core.exceptions import BusinessException, SystemException
+from app.core.logging import get_logger
+from app.infra.database import async_session_scope
+from app.infra.errors import INFRASTRUCTURE_ERRORS
 from app.modules.product.models import Product
 from app.modules.product.schemas import ProductCandidate
 from app.modules.product.service import ProductService
 from app.modules.insurance_plan.schemas import InsurancePlanCreate
 from app.modules.insurance_plan.service import InsurancePlanService
+
+logger = get_logger(__name__)
 
 if TYPE_CHECKING:
     # 只在类型检查时导入：app.rag 包在导入时会构建 Milvus 客户端与向量模型，
@@ -34,18 +38,27 @@ async def query_candidate_products(
         limit_per_category: 每个险种最多返回的产品数量，可选参数，默认5。
     """
 
-    async with AsyncSessionFactory() as session:
-        # 1.初始化Service
-        service = ProductService(session)
-        # 2.调用Service，得到候选产品
-        products: list[Product] = await service.list_candidates(
-            categories,
-            premium_budget,
-            limit_per_category
-        )
-        # 3.返回给AI：收敛成显式的字段契约（不含 ORM 内部字段），
-        #   model_dump(mode="json") 让 Decimal 变成十进制字符串，金额不丢精度
-        return [ProductCandidate.model_validate(p).model_dump(mode="json") for p in products]
+    # 依赖类故障在**产生失败的位置**收敛成 SystemException：
+    # 工具不走 FastAPI 的依赖注入，get_session 里的收敛对它无效；
+    # 若不在这里收敛，数据库故障会以原始 SQLAlchemyError 逃逸到工具兜底，
+    # 被一律说成"工具暂时不可用" —— 错误码丢失，监控也聚合不到 SYSTEM_ERROR。
+    try:
+        async with async_session_scope() as session:
+            # 1.初始化Service
+            service = ProductService(session)
+            # 2.调用Service，得到候选产品
+            products: list[Product] = await service.list_candidates(
+                categories,
+                premium_budget,
+                limit_per_category
+            )
+    except INFRASTRUCTURE_ERRORS as e:
+        logger.exception("工具 query_candidate_products 的数据库操作失败")
+        raise SystemException(cause=e) from e
+
+    # 3.返回给AI：收敛成显式的字段契约（不含 ORM 内部字段），
+    #   model_dump(mode="json") 让 Decimal 变成十进制字符串，金额不丢精度
+    return [ProductCandidate.model_validate(p).model_dump(mode="json") for p in products]
 
 @tool
 async def retrieve_insurance_clause(
@@ -109,7 +122,7 @@ async def save_insurance_plan(
     """
 
     try:
-        async with AsyncSessionFactory() as session:
+        async with async_session_scope() as session:
             service = InsurancePlanService(session)
             result = await service.create_plan(
                 user_id=runtime.context.user_id,
@@ -123,6 +136,11 @@ async def save_insurance_plan(
             "status": "error",
             "message": e.message,
         }
+    except INFRASTRUCTURE_ERRORS as e:
+        # 依赖类故障（数据库挂了）：归类为系统异常，错误码 SYSTEM_ERROR，
+        # 与接口路径上的同一故障保持一致，监控才能聚合到一起。
+        logger.exception("工具 save_insurance_plan 的数据库操作失败")
+        raise SystemException(cause=e) from e
 
     return {
         "status": "success",

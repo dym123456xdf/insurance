@@ -12,6 +12,9 @@
 - 异常类本身定义在 `app.core.exceptions`（最底层）。
 """
 
+import uuid
+
+import structlog.contextvars
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -77,15 +80,31 @@ def register_exception_handlers(app: FastAPI) -> None:
     # 兜底：任何没被上面两类接住的异常（代码 bug、第三方库炸了……），
     # 都统一收敛成规范错误响应，不再把 traceback 发到浏览器。
     # 真实原因（含完整堆栈）写进服务端日志，客户端只拿到干净的结构化错误。
+    #
+    # **为什么只有这一类异常带 trace_id：**
+    # 503 与 4xx 是可预期的（依赖挂了 / 用户输入不对），排查靠告警即可；
+    # 只有"代码 bug"才需要用户手里的线索。业务异常与系统异常的响应体
+    # 因此逐字节不变（不带 trace_id）。
     @app.exception_handler(Exception)
     async def handle_unexpected_error(
         request: Request, exc: Exception
     ) -> JSONResponse:
-        logger.exception("未预期的异常", path=request.url.path)
-        return JSONResponse(
-            status_code=500,
-            content=build_error_body(INTERNAL_ERROR_CODE, INTERNAL_ERROR_MESSAGE),
-        )
+        # 错误编号：一个不可预测的 UUID（不含堆栈、路径、SQL、第三方原始报错）。
+        # 用户报障时把它念给客服，运维就能在日志里精确定位到那一次异常。
+        trace_id = uuid.uuid4().hex
+        # 绑定到日志上下文：该次请求之后产生的每一条日志都带上同一个编号。
+        # 用 token 复位，避免 keep-alive 连接上的下一个请求继承到这个编号。
+        tokens = structlog.contextvars.bind_contextvars(trace_id=trace_id)
+        try:
+            logger.exception("未预期的异常", path=request.url.path, trace_id=trace_id)
+            return JSONResponse(
+                status_code=500,
+                content=build_error_body(
+                    INTERNAL_ERROR_CODE, INTERNAL_ERROR_MESSAGE, trace_id=trace_id
+                ),
+            )
+        finally:
+            structlog.contextvars.reset_contextvars(**tokens)
 
     # HTTP 异常（404 路由不存在、405 方法不允许、401 未授权……）：
     # FastAPI 默认返回 {"detail": "Not Found"} 这种结构，和上面的统一契约对不上，

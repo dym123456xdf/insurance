@@ -21,7 +21,17 @@ from sqlalchemy.dialects import postgresql
 from app.agents import tools as tools_module
 from app.agents.insurance_advisor import SYSTEM_PROMPT
 from app.core.exceptions import BusinessException
-from app.modules.insurance_plan.exceptions import InsurancePlanNotFoundException
+from app.modules.insurance_plan.exceptions import (
+    BUDGET_ABOVE_MAX_PREMIUM_CODE,
+    BUDGET_BELOW_MIN_PREMIUM_CODE,
+    DUPLICATE_PRODUCT_IN_PLAN_CODE,
+    MIN_PREMIUM_MISSING_CODE,
+    PLAN_BUDGET_EXCEEDED_CODE,
+    PRODUCT_NOT_FOUND_CODE,
+    PRODUCT_OFF_SHELF_CODE,
+    RECOMMENDATION_REASON_MISSING_CODE,
+    InsurancePlanNotFoundException,
+)
 from app.modules.insurance_plan.models import InsurancePlan, InsurancePlanItem
 from app.modules.insurance_plan.repository import InsurancePlanRepository
 from app.modules.insurance_plan.schemas import (
@@ -809,7 +819,6 @@ class TestValidation:
             assert e.code == "PLAN_NOT_FOUND"
         else:
             raise AssertionError("期望抛出 InsurancePlanNotFoundException")
-
     def test_get_plan_derives_product_info_from_database(self):
         """产品名称与险种由数据库派生。"""
         plan = FakePlan(
@@ -837,7 +846,7 @@ class TestValidation:
 # 4. 保存方案工具的返回契约
 # ---------------------------------------------------------------------------
 class FakeSessionFactory:
-    """假的 AsyncSessionFactory（本身就是异步上下文管理器）。"""
+    """假的 async_session_scope（工具用它开会话；本身是异步上下文管理器）。"""
 
     def __init__(self, session=None):
         self.session = session if session is not None else FakeSession()
@@ -847,6 +856,11 @@ class FakeSessionFactory:
 
     async def __aexit__(self, *exc_info):
         return False
+
+
+def fake_session_scope(session=None):
+    """假的会话作用域工厂：调用返回一个异步上下文管理器。"""
+    return FakeSessionFactory(session)
 
 
 class FakeInsurancePlanService:
@@ -869,10 +883,10 @@ class FakeInsurancePlanService:
 def call_save_tool(plan: InsurancePlanCreate, user_id: int = 7) -> dict:
     """在假依赖下调用保存方案工具的底层协程。"""
     original_service = tools_module.InsurancePlanService
-    original_factory = tools_module.AsyncSessionFactory
+    original_scope = tools_module.async_session_scope
     FakeInsurancePlanService.calls = []
     tools_module.InsurancePlanService = FakeInsurancePlanService
-    tools_module.AsyncSessionFactory = FakeSessionFactory
+    tools_module.async_session_scope = fake_session_scope
     try:
         return asyncio.run(
             tools_module.save_insurance_plan.coroutine(
@@ -882,7 +896,7 @@ def call_save_tool(plan: InsurancePlanCreate, user_id: int = 7) -> dict:
         )
     finally:
         tools_module.InsurancePlanService = original_service
-        tools_module.AsyncSessionFactory = original_factory
+        tools_module.async_session_scope = original_scope
 
 
 class TestToolReturnContract:
@@ -1134,3 +1148,152 @@ class TestOrmMapping:
             "max_premium",
             "status",
         }
+
+
+# ---------------------------------------------------------------------------
+# 业务错误码粒度：八种校验失败各有各的码
+# ---------------------------------------------------------------------------
+class TestBusinessErrorCodes:
+    """业务异常的错误码必须能区分不同的业务原因。
+
+    过去八处校验失败全部塌缩成同一个 `BUSINESS_EXCEPTION`，
+    前端无法区分"产品不存在"与"产品已下架"，监控也聚合不到具体原因。
+    """
+
+    def _error_code(self, coro) -> str:
+        return capture_business_error(coro).code
+
+    def _service(self, products: list) -> InsurancePlanService:
+        return InsurancePlanService(FakeSession(products=products))
+
+    def _all_codes(self) -> list[str]:
+        """逐条触发八种校验失败，返回它们各自抛出的错误码。"""
+        inactive = build_products() + [
+            FakeProduct(id=3, name="已下架产品", status="inactive")
+        ]
+        no_min_premium = [
+            FakeProduct(id=1, name="无保费数据产品", min_premium=None, max_premium=None)
+        ]
+        blank_reason_item = InsurancePlanItemCreate.model_construct(
+            product_id=1,
+            priority=1,
+            recommendation_reason="   ",
+            annual_premium_budget=Decimal("800.00"),
+        )
+        blank_reason_plan = InsurancePlanCreate.model_construct(
+            plan_name="方案",
+            summary="说明",
+            insured_profile=build_profile(),
+            items=[blank_reason_item],
+        )
+
+        return [
+            # ① 产品不存在
+            self._error_code(
+                self._service(build_products()).create_plan(
+                    user_id=7, data=build_plan(items=[build_item(product_id=999)])
+                )
+            ),
+            # ① 产品已下架
+            self._error_code(
+                self._service(inactive).create_plan(
+                    user_id=7, data=build_plan(items=[build_item(product_id=3)])
+                )
+            ),
+            # ② 方案内产品重复
+            self._error_code(
+                self._service(build_products()).create_plan(
+                    user_id=7,
+                    data=build_plan(
+                        items=[build_item(product_id=1), build_item(product_id=1)]
+                    ),
+                )
+            ),
+            # ③ 分配预算低于最低保费
+            self._error_code(
+                self._service(build_products()).create_plan(
+                    user_id=7,
+                    data=build_plan(items=[build_item(product_id=1, budget=Decimal("299"))]),
+                )
+            ),
+            # ③ 分配预算高于最高保费
+            self._error_code(
+                self._service(build_products()).create_plan(
+                    user_id=7,
+                    data=build_plan(items=[build_item(product_id=1, budget=Decimal("9999"))]),
+                )
+            ),
+            # ③ 最低保费数据缺失
+            self._error_code(
+                self._service(no_min_premium).create_plan(
+                    user_id=7, data=build_plan(items=[build_item(product_id=1)])
+                )
+            ),
+            # ④ 方案总额超预算
+            self._error_code(
+                self._service(build_products()).create_plan(
+                    user_id=7,
+                    data=build_plan(
+                        profile=build_profile(budget=Decimal("3000.00")),
+                        items=[
+                            build_item(product_id=1, budget=Decimal("2000.00")),
+                            build_item(product_id=2, budget=Decimal("1600.00")),
+                        ],
+                    ),
+                )
+            ),
+            # ⑤ 推荐理由缺失
+            self._error_code(
+                self._service(build_products()).create_plan(
+                    user_id=7, data=blank_reason_plan
+                )
+            ),
+        ]
+
+    def test_every_validation_failure_has_its_own_code(self):
+        """八种校验失败的错误码互不相同。"""
+        codes = self._all_codes()
+
+        assert len(codes) == 8
+        assert len(set(codes)) == 8, f"错误码出现重复：{codes}"
+
+    def test_no_validation_failure_uses_the_generic_code(self):
+        """不得再塌缩成通用的 BUSINESS_EXCEPTION。"""
+        codes = self._all_codes()
+
+        assert "BUSINESS_EXCEPTION" not in codes, f"仍有用通用码的：{codes}"
+
+    def test_codes_match_the_module_contract(self):
+        """错误码与模块里定义的常量逐条一致（对外契约不得漂移）。"""
+        assert self._all_codes() == [
+            PRODUCT_NOT_FOUND_CODE,
+            PRODUCT_OFF_SHELF_CODE,
+            DUPLICATE_PRODUCT_IN_PLAN_CODE,
+            BUDGET_BELOW_MIN_PREMIUM_CODE,
+            BUDGET_ABOVE_MAX_PREMIUM_CODE,
+            MIN_PREMIUM_MISSING_CODE,
+            PLAN_BUDGET_EXCEEDED_CODE,
+            RECOMMENDATION_REASON_MISSING_CODE,
+        ]
+
+    def test_every_business_error_is_4xx(self):
+        """业务异常对外必须是 4xx，不能是 5xx。"""
+        service = self._service(build_products())
+
+        error = capture_business_error(
+            service.create_plan(user_id=7, data=build_plan(items=[build_item(product_id=999)]))
+        )
+
+        assert 400 <= error.status_code < 500
+
+    def test_messages_are_actionable_and_leak_nothing(self):
+        """消息必须可行动，且不含堆栈 / 路径 / 第三方原始报错。"""
+        service = self._service(build_products())
+
+        error = capture_business_error(
+            service.create_plan(user_id=7, data=build_plan(items=[build_item(product_id=999)]))
+        )
+
+        assert "999" in error.message, "消息必须指明具体产品标识，模型才能自我修正"
+        for leak in ("Traceback", "sqlalchemy", "/app/", "SELECT"):
+            assert leak not in error.message, f"消息里泄露了内部细节：{leak}"

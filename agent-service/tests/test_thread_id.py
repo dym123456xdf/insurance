@@ -257,15 +257,14 @@ class TestChatServiceThreadId:
         agent = _RecordingAgent()
         service, _repository = _build_chat_service(agent)
 
-        thread_id = UUID(CANONICAL)
-        request = ChatRequest(thread_id=thread_id, message="你好")
+        request = ChatRequest(thread_id=CANONICAL, message="你好")
         _drain(service.chat_stream(user_id=1, request=request))
 
         assert len(agent.configs) == 1
         received = agent.configs[0]["configurable"]["thread_id"]
         assert type(received) is str
         assert not isinstance(received, UUID)
-        assert received == str(thread_id)
+        assert received == CANONICAL
 
 
 # --------------------------------------------------------------------------
@@ -351,7 +350,7 @@ class TestNoSerializationWarning:
         agent = _RecordingAgent()
         service, _repository = _build_chat_service(agent)
 
-        request = ChatRequest(thread_id=UUID(CANONICAL), message="你好")
+        request = ChatRequest(thread_id=CANONICAL, message="你好")
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             _drain(service.chat_stream(user_id=1, request=request))

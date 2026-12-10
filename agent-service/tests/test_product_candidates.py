@@ -243,13 +243,18 @@ class FakeProduct:
 
 
 class FakeSessionFactory:
-    """假的 AsyncSessionFactory（本身就是异步上下文管理器）。"""
+    """假的 async_session_scope（本身就是异步上下文管理器）。"""
 
     async def __aenter__(self):
         return object()
 
     async def __aexit__(self, *exc_info):
         return False
+
+
+def fake_session_scope():
+    """假的会话作用域工厂：调用返回一个异步上下文管理器。"""
+    return FakeSessionFactory()
 
 
 class FakeProductService:
@@ -269,11 +274,11 @@ class FakeProductService:
 async def call_tool(products: list):
     """在假依赖下调用工具的底层协程，返回工具实际交给模型的内容。"""
     original_service = tools_module.ProductService
-    original_factory = tools_module.AsyncSessionFactory
+    original_scope = tools_module.async_session_scope
     FakeProductService.products = products
     FakeProductService.calls = []
     tools_module.ProductService = FakeProductService
-    tools_module.AsyncSessionFactory = FakeSessionFactory
+    tools_module.async_session_scope = fake_session_scope
     try:
         return await tools_module.query_candidate_products.coroutine(
             categories=["medical"],
@@ -282,7 +287,7 @@ async def call_tool(products: list):
         )
     finally:
         tools_module.ProductService = original_service
-        tools_module.AsyncSessionFactory = original_factory
+        tools_module.async_session_scope = original_scope
 
 
 class TestProductCandidateSchema:

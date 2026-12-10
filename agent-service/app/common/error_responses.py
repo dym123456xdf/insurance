@@ -9,10 +9,31 @@
 **为什么是纯函数（不 import FastAPI / Starlette）：**
 异常处理器做的只是"把数据翻译成响应体"，翻译规则本身不该被框架绑死。
 纯函数可以直接单测：不需要起服务、不需要连数据库、不需要 Milvus。
+
+**依赖方向：**
+本模块只从 `app/core/messages.py`（对客文案的唯一事实来源）单向依赖 core，
+core 不反向依赖 common —— 分层方向保持一致。
 """
 
 from http.client import responses as HTTP_STATUS_PHRASES
 from typing import Any
+
+from app.core.messages import INTERNAL_ERROR_MESSAGE
+
+# 对客文案统一放在 app/core/messages.py（唯一事实来源）。
+# 这里再导入一次并对外导出，是为了保持既有导入路径
+# `from app.common.error_responses import INTERNAL_ERROR_MESSAGE` 继续可用。
+__all__ = [
+    "HTTP_ERROR_CODE",
+    "HTTP_ERROR_FALLBACK_MESSAGE",
+    "HTTP_STATUS_MESSAGES",
+    "INTERNAL_ERROR_CODE",
+    "INTERNAL_ERROR_MESSAGE",
+    "VALIDATION_ERROR_CODE",
+    "VALIDATION_ERROR_MESSAGE",
+    "build_error_body",
+    "resolve_http_message",
+]
 
 # 统一契约里的错误码
 HTTP_ERROR_CODE = "HTTP_ERROR"
@@ -33,9 +54,6 @@ HTTP_ERROR_FALLBACK_MESSAGE = "请求失败，请稍后重试"
 
 # 参数校验失败的统一文案（字段级英文详情只进服务端日志）
 VALIDATION_ERROR_MESSAGE = "请求参数不合法"
-
-# 未预期异常的统一文案
-INTERNAL_ERROR_MESSAGE = "服务器内部错误，请稍后重试"
 
 
 def resolve_http_message(status_code: int, detail: Any) -> str:
@@ -59,13 +77,24 @@ def resolve_http_message(status_code: int, detail: Any) -> str:
     return HTTP_STATUS_MESSAGES.get(status_code, HTTP_ERROR_FALLBACK_MESSAGE)
 
 
-def build_error_body(code: str, message: str) -> dict[str, str]:
+def build_error_body(code: str, message: str, *, trace_id: str | None = None) -> dict[str, str]:
     """构造统一错误响应体：{"code": ..., "message": ...}。
 
     业务异常和系统异常是并列的两种异常，但对前端的契约要一致：
     响应体只暴露对外文案（message），内部细节一律不进响应体。
+
+    trace_id 是**可选**的第三个字段，只在未预期异常（500，代码 bug）时出现：
+    用户报障时能把错误编号念给客服，运维据此在日志里检索到那次异常。
+    业务异常（4xx）与系统异常（503）是可预期的，排查靠告警即可，
+    所以它们的响应体**逐字节不变**——不传 trace_id 就不会有这个键。
+
+    trace_id MUST NOT 含有堆栈、路径、SQL 或第三方原始报错：它是一个
+    不可预测的编号（UUID），本身不含任何实现细节。
     """
-    return {
+    body = {
         "code": code,      # 错误码，机器可读
         "message": message,  # 错误消息，用户可读
     }
+    if trace_id is not None:
+        body["trace_id"] = trace_id
+    return body

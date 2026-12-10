@@ -10,7 +10,17 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BusinessException
-from app.modules.insurance_plan.exceptions import InsurancePlanNotFoundException
+from app.modules.insurance_plan.exceptions import (
+    BUDGET_ABOVE_MAX_PREMIUM_CODE,
+    BUDGET_BELOW_MIN_PREMIUM_CODE,
+    DUPLICATE_PRODUCT_IN_PLAN_CODE,
+    MIN_PREMIUM_MISSING_CODE,
+    PLAN_BUDGET_EXCEEDED_CODE,
+    PRODUCT_NOT_FOUND_CODE,
+    PRODUCT_OFF_SHELF_CODE,
+    RECOMMENDATION_REASON_MISSING_CODE,
+    InsurancePlanNotFoundException,
+)
 from app.modules.insurance_plan.repository import InsurancePlanRepository, sort_plan_items
 from app.modules.insurance_plan.schemas import (
     InsurancePlanCreate,
@@ -148,11 +158,13 @@ class InsurancePlanService:
             product = products.get(item.product_id)
             if product is None:
                 raise BusinessException(
-                    f"产品 {item.product_id} 不存在，请从候选产品查询结果中选取产品标识"
+                    f"产品 {item.product_id} 不存在，请从候选产品查询结果中选取产品标识",
+                    code=PRODUCT_NOT_FOUND_CODE,
                 )
             if product.status != "active":
                 raise BusinessException(
-                    f"产品 {item.product_id}（{product.name}）已下架，无法纳入方案，请改选在售产品"
+                    f"产品 {item.product_id}（{product.name}）已下架，无法纳入方案，请改选在售产品",
+                    code=PRODUCT_OFF_SHELF_CODE,
                 )
 
         # ② 方案内产品不重复
@@ -160,7 +172,8 @@ class InsurancePlanService:
         for item in data.items:
             if item.product_id in seen:
                 raise BusinessException(
-                    f"产品 {item.product_id} 在方案中重复出现，同一方案内不能重复推荐同一产品"
+                    f"产品 {item.product_id} 在方案中重复出现，同一方案内不能重复推荐同一产品",
+                    code=DUPLICATE_PRODUCT_IN_PLAN_CODE,
                 )
             seen.add(item.product_id)
 
@@ -171,17 +184,20 @@ class InsurancePlanService:
             if product.min_premium is None:
                 raise BusinessException(
                     f"产品 {item.product_id}（{product.name}）的最低年缴保费未知，"
-                    f"无法验证分配预算是否落在可售保费区间内，请改选保费数据完整的产品"
+                    f"无法验证分配预算是否落在可售保费区间内，请改选保费数据完整的产品",
+                    code=MIN_PREMIUM_MISSING_CODE,
                 )
             if budget < product.min_premium:
                 raise BusinessException(
                     f"产品 {item.product_id}（{product.name}）的最低年缴保费为 "
-                    f"{product.min_premium} 元，分配预算 {budget} 元低于该下限，请上调分配预算"
+                    f"{product.min_premium} 元，分配预算 {budget} 元低于该下限，请上调分配预算",
+                    code=BUDGET_BELOW_MIN_PREMIUM_CODE,
                 )
             if product.max_premium is not None and budget > product.max_premium:
                 raise BusinessException(
                     f"产品 {item.product_id}（{product.name}）的最高年缴保费为 "
-                    f"{product.max_premium} 元，分配预算 {budget} 元高于该上限，请下调分配预算"
+                    f"{product.max_premium} 元，分配预算 {budget} 元高于该上限，请下调分配预算",
+                    code=BUDGET_ABOVE_MAX_PREMIUM_CODE,
                 )
 
         # ④ 方案总额 <= 用户年缴预算上限（画像未声明上限则跳过该项）
@@ -197,14 +213,16 @@ class InsurancePlanService:
         if budget_cap is not None and total_budget > budget_cap:
             raise BusinessException(
                 f"方案总年缴预算 {total_budget} 元超过了用户预算上限 {budget_cap} 元，"
-                f"请调低各产品的分配预算"
+                f"请调低各产品的分配预算",
+                code=PLAN_BUDGET_EXCEEDED_CODE,
             )
 
         # ⑤ 推荐理由非空
         for item in data.items:
             if not (item.recommendation_reason or "").strip():
                 raise BusinessException(
-                    f"产品 {item.product_id} 缺少推荐理由，请说明该产品为什么适合这位被保险人"
+                    f"产品 {item.product_id} 缺少推荐理由，请说明该产品为什么适合这位被保险人",
+                    code=RECOMMENDATION_REASON_MISSING_CODE,
                 )
 
         return products

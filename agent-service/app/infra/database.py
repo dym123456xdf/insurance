@@ -1,6 +1,8 @@
 """数据库基础设施：引擎、会话工厂、健康检查与资源释放。"""
 
 from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -39,6 +41,24 @@ AsyncSessionFactory = async_sessionmaker(
 )
 
 # 4. 获取session的工具
+@asynccontextmanager
+async def async_session_scope() -> AsyncGenerator[AsyncSession, None]:
+    """开一个数据库会话作用域，退出时自动关闭并归还连接。
+
+    **为什么不直接用 AsyncSessionFactory：**
+    这个上下文管理器是"不依赖 FastAPI"的会话入口 —— FastAPI 的 `get_session`
+    是 `Depends` 依赖，只能在路由里用；Agent 工具是普通 async 函数，拿不到 Request，
+    也用不了 Depends。两者共用这一个作用域，数据库的开启/关闭规则就只有一处。
+
+    注意：本作用域**只负责会话生命周期**，不做异常收敛。
+    "基础设施异常 → SystemException"的收敛由调用方各自负责
+    （`get_session` 收敛整条请求链路；Agent 工具在工具内部收敛），
+    这样"谁产生了失败、谁负责归类"始终发生在**产生失败的位置**。
+    """
+    async with AsyncSessionFactory() as session:
+        yield session
+
+
 async def get_session() -> AsyncGenerator[AsyncSession, None]:
     """ 为每个 FastAPI 请求创建独立的 AsyncSession，适用于依赖注入。
 
@@ -57,7 +77,7 @@ async def get_session() -> AsyncGenerator[AsyncSession, None]:
     代码 bug(TypeError 之类)更不该被翻译成"服务暂时不可用"，
     它们各自有各自的处理路径，交给上层的兜底 handler。
     """
-    async with AsyncSessionFactory() as session:
+    async with async_session_scope() as session:
         try:
             yield session  # 请求结束自动关闭 session 并归还连接
         except INFRASTRUCTURE_ERRORS as e:

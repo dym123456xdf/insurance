@@ -1,3 +1,6 @@
+from app.core.messages import BUSINESS_FALLBACK_MESSAGE, SYSTEM_ERROR_MESSAGE
+
+
 class BusinessException(Exception):
     """业务异常：业务规则不满足（参数不对、资源不存在、状态不允许）。
 
@@ -5,23 +8,38 @@ class BusinessException(Exception):
 
     和 SystemException 是**并列**关系，不是父子关系：
     一个是"你做错了"，一个是"我这边坏了"，处置方式完全不同。
+
+    **为什么默认值必须与本类语义一致：**
+    默认值是"没人写清楚时的兜底"。业务异常的兜底语义是"你这边需要改一下"，
+    所以状态码默认 **4xx**、文案默认**面向用户**的"请求无法处理，请检查后重试"。
+
+    若默认值写成 500 + "服务器内部错误"，一个纯粹的用户输入问题就会被对外
+    表达成服务器故障 —— 监控会把用户输入错误计入服务端故障率，重试策略还会
+    把用户的坏请求再打一遍，用户看到的提示也完全指错方向。
+
+    **所以：默认值与类语义冲突时，改默认值，不要改调用点去迁就默认值。**
     """
 
-    status_code: int = 500                # 默认http状态码
-    code: str = "BUSINESS_EXCEPTION"      # 默认错误码
-    message: str = "服务器内部错误"         # 默认错误消息（对外可见）
+    status_code: int = 400                # 默认http状态码：4xx，责任在用户
+    code: str = "BUSINESS_EXCEPTION"      # 默认错误码（具体业务码用 code= 覆盖）
+    message: str = BUSINESS_FALLBACK_MESSAGE  # 默认错误消息（对外可见）
 
-    def __init__(self, message: str | None = None) -> None:
-        """允许抛出时临时覆盖提示文案，不传则沿用类上的默认值。
+    def __init__(self, message: str | None = None, *, code: str | None = None) -> None:
+        """允许抛出时临时覆盖提示文案与错误码，不传则沿用类上的默认值。
 
         对应 Java 的 `new BizException("xx")`：把 message 交给父类，
         这样 str(exc) 和日志里打印出来的内容才是有意义的那句话。
 
-        注意：message 是**对外文案**，会原样出现在错误响应体里，
-        所以不要往里塞内部细节（堆栈、密钥、第三方服务的原始报错）。
+        - message 是**对外文案**，会原样出现在错误响应体里，
+          所以不要往里塞内部细节（堆栈、密钥、第三方服务的原始报错）。
+        - code 是**机器可读**的错误码，属于对外契约："一条消息配一个语义码"
+          是业务错误的常态，只靠异常子类会逼出一堆几乎一模一样的类。
+          不传时沿用类属性（子类覆盖依然生效），传了则实例级覆盖。
         """
         super().__init__(message or self.message)
         self.message = message or self.message
+        if code is not None:
+            self.code = code
 
 
 class SystemException(Exception):
@@ -30,8 +48,9 @@ class SystemException(Exception):
     典型场景——本质上是同一件事：**不是用户的错，是我这边的依赖坏了**：
     - 上游模型服务挂了（鉴权失败、限流、超时、返回格式不合法）；
     - 数据库宕机、连接池耗尽、慢查询超时；
-    - Redis / MQ 等中间件不可用；
-    - 第三方 SDK 抛了未预期的异常。
+    - 向量库（Milvus）不可用；
+    - 第三方 HTTP 服务（重排服务等）连接失败或超时；
+    - Redis / MQ 等中间件不可用。
 
     责任不在**用户** → 5xx，前端提示"服务暂时不可用，请稍后重试"。
     和 BusinessException 是**并列**关系，不是父子关系：
@@ -43,7 +62,9 @@ class SystemException(Exception):
 
     status_code: int = 503                # http状态码：服务暂时不可用
     code: str = "SYSTEM_ERROR"            # 默认错误码
-    message: str = "服务暂时不可用，请稍后重试"  # 对外文案（固定，不可覆盖）
+    # 对外文案（固定，不可覆盖）—— 取自对客文案的唯一事实来源，
+    # 保证 REST 路径与 SSE 流内路径说同一句话。
+    message: str = SYSTEM_ERROR_MESSAGE
 
     def __init__(
         self,

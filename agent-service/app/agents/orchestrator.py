@@ -5,6 +5,7 @@ from langgraph.types import Command
 
 from app.core.exceptions import SystemException
 from app.core.logging import get_logger
+from app.core.messages import CHAT_SERVICE_ERROR_MESSAGE
 from .schemas import InsuranceAgentState, Intent
 from .intent_router import router
 from .chitchat import init_chitchat_agent
@@ -29,20 +30,21 @@ def route_node(state: InsuranceAgentState) -> Command[Intent]:
         result = router.route(messages[-1].text, context)
     except SystemException:
         # 模型调用失败（鉴权/限流/超时）：这是"服务故障"，不是"用户意图不明"。
-        # 这里不往上抛，原因有二：
-        #   1. SSE 的响应头在第一个数据块之前就已经发出去了，异常抛出去
-        #      前端只会拿到一个断掉的流，拿不到规范的错误码；
-        #   2. 一个节点挂掉不该让整轮会话崩掉，给一句诚实的提示更合适。
+        #
+        # **为什么不再吞成一条普通 AI 回复：**
+        # 过去这里返回 AIMessage(content="智能助手暂时开小差了...")，把"故障"表达成了
+        # "回答"——前端分不清这是助手的回复还是出错，也没有错误码可依据，
+        # chat/service.py 的错误分支在这条路径上根本不会触发。
+        #
+        # 现在让异常继续向上抛，由 chat/service.py 的流内错误分支统一翻译成
+        # `{"code": "SYSTEM_ERROR", "message": ...}` 的错误事件：错误码得以保留，
+        # 前端能识别为失败并给出重试引导，页面也不会出现一条伪装成回答的聊天气泡。
+        #
         # 真实原因已经由 intent_router 打过完整堆栈，这里只补充业务上下文。
-        logger.exception("意图识别失败，本轮直接返回服务异常提示")
-        return Command(
-            update={
-                "active_workflow": "fallback",
-                "previous_workflow": previous_workflow,
-                "messages": [AIMessage(content="智能助手暂时开小差了，请稍后再试~")]
-            },
-            goto=END
+        logger.exception(
+            "意图识别失败，本轮以错误事件收尾：%s", CHAT_SERVICE_ERROR_MESSAGE
         )
+        raise
 
     if isinstance(result, str):
         # 当前识别出的是寒暄，直接返回固定回复结果
@@ -70,7 +72,7 @@ def find_previous_ai_message(messages: list[BaseMessage]) -> str:
         # 跳过非AIMessage
         if not isinstance(message, AIMessage):
             continue
-        # 跳过工具消息
+        #跳过发起工具调用的 AI 消息（它的内容只是过渡语，不是最终回复）
         if message.tool_calls:
             continue
         # 如果是正常AIMessage，直接返回
@@ -80,16 +82,16 @@ def find_previous_ai_message(messages: list[BaseMessage]) -> str:
     return ""
 
 # 1.2.保险方案推荐咨询节点
-# def recommendation_node(state: InsuranceAgentState):
-#     return {"messages": [AIMessage("保险方案推荐功能尚未完成~")]}
+#from .insurance_advisor import init_insurance_advisor
+#await init_insurance_advisor()
 
 # 1.3.理赔咨询节点
 def claim_node(state: InsuranceAgentState):
     return {"messages": [AIMessage("理赔咨询功能尚未完成~")]}
 
 # 1.4.闲聊节点
-# def chitchat_node(state: InsuranceAgentState):
-#     return {"messages": [AIMessage("哈哈，欢迎你来到安心保商城，今天聊点啥~")]}
+#from .chitchat import init_chitchat_agent
+#init_chitchat_agent()
 
 # 1.5.人工
 def human_handoff_node(state: InsuranceAgentState):

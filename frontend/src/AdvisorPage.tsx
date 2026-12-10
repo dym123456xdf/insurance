@@ -38,6 +38,9 @@ interface AdvisorPageProps {
   onApplyProduct: (target: ApplyProductTarget) => void;
 }
 
+/** 会话不可见的业务错误码：用于给出"新建咨询"的差异化引导。 */
+const CHAT_THREAD_NOT_FOUND = 'CHAT_THREAD_NOT_FOUND';
+
 interface ApplyProductTarget {
   productId: string;
   planId: string;
@@ -53,6 +56,7 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [pendingInterrupt, setPendingInterrupt] = useState<PlanInterrupt | null>(null);
   const [renamingThread, setRenamingThread] = useState<ChatThread | null>(null);
   const [renameTitle, setRenameTitle] = useState('');
@@ -70,6 +74,7 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
   const loadMessages = useCallback(async (threadId: string) => {
     setLoadingMessages(true);
     setError(null);
+    setErrorCode(null);
     try {
       const history = await getChatHistory(userId, threadId);
       setMessages(normalizeHistoryMessages(history.messages));
@@ -79,7 +84,7 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
         onSessionExpired();
         return;
       }
-      setError(reason instanceof Error ? reason.message : '会话历史加载失败');
+      reportFailure(reason, '会话历史加载失败');
     } finally {
       setLoadingMessages(false);
     }
@@ -101,6 +106,7 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
 
   async function startNewThread() {
     setError(null);
+    setErrorCode(null);
     try {
       await createThread();
     } catch (reason) {
@@ -108,7 +114,7 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
         onSessionExpired();
         return;
       }
-      setError(reason instanceof Error ? reason.message : '新建会话失败');
+      reportFailure(reason, '新建会话失败');
     }
   }
 
@@ -117,6 +123,7 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
     const title = renameTitle.trim();
     if (!title) return;
     setError(null);
+    setErrorCode(null);
     try {
       const updated = await renameChatThread(userId, renamingThread.id, title);
       setThreads((current) =>
@@ -129,12 +136,13 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
         onSessionExpired();
         return;
       }
-      setError(reason instanceof Error ? reason.message : '重命名会话失败');
+      reportFailure(reason, '重命名会话失败');
     }
   }
 
   async function deleteThread(threadId: string) {
     setError(null);
+    setErrorCode(null);
     try {
       await deleteChatThread(userId, threadId);
       const nextThreads = threads.filter((thread) => thread.id !== threadId);
@@ -151,7 +159,7 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
         onSessionExpired();
         return;
       }
-      setError(reason instanceof Error ? reason.message : '删除会话失败');
+      reportFailure(reason, '删除会话失败');
     }
   }
 
@@ -160,6 +168,7 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
     async function loadThreads() {
       setLoadingThreads(true);
       setError(null);
+      setErrorCode(null);
       try {
         const loaded = await listChatThreads(userId);
         if (ignore) return;
@@ -181,7 +190,7 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
             onSessionExpired();
             return;
           }
-          setError(reason instanceof Error ? reason.message : '会话加载失败');
+          reportFailure(reason, '会话加载失败');
         }
       } finally {
         if (!ignore) setLoadingThreads(false);
@@ -229,6 +238,7 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
     setInput('');
     setSending(true);
     setError(null);
+    setErrorCode(null);
     setPendingInterrupt(null);
     try {
       const threadId = activeThreadId ?? (await createThread()).id;
@@ -257,8 +267,11 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
         onSessionExpired();
         return;
       }
-      setError(reason instanceof Error ? reason.message : '消息发送失败');
-      setMessages((current) => current.filter((item) => item.content !== ''));
+      // 流式失败：**不能**把半截回答留成一条助手聊天气泡。
+      // 后端发来的 error 事件、以及被截断的流，都按失败处理：
+      // 错误以提示条呈现，助手气泡整条撤掉。
+      reportFailure(reason, '消息发送失败');
+      removeFailedAssistantMessage();
     } finally {
       setSending(false);
     }
@@ -273,6 +286,7 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
     setPendingInterrupt(null);
     setSending(true);
     setError(null);
+    setErrorCode(null);
     setMessages((current) => [
       ...current,
       {
@@ -295,11 +309,21 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
         onSessionExpired();
         return;
       }
-      setError(reason instanceof Error ? reason.message : '操作提交失败');
-      removeEmptyAssistantMessage();
+      reportFailure(reason, '操作提交失败');
+      removeFailedAssistantMessage();
     } finally {
       setSending(false);
     }
+  }
+
+  /**
+   * 统一记录一次失败：错误文案 + 机器可读错误码。
+   *
+   * 错误码用于差异化引导（见 `describeFailure`），文案用于直接展示给用户。
+   */
+  function reportFailure(reason: unknown, fallback: string) {
+    setError(describeFailure(reason, fallback));
+    setErrorCode(reason instanceof ApiError ? reason.code ?? null : null);
   }
 
   function appendAssistantChunk(chunk: string) {
@@ -322,6 +346,23 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
     setMessages((current) => {
       const last = current[current.length - 1];
       if (last?.role === 'assistant' && last.content === '') {
+        return current.slice(0, -1);
+      }
+      return current;
+    });
+  }
+
+  /**
+   * 撤掉本轮失败留下的助手气泡。
+   *
+   * 与 `removeEmptyAssistantMessage` 的区别：这里**连已经收到一半的内容也一并撤掉**。
+   * 失败的回答是半截的、不完整的，把它留成一条正常外观的助手气泡，
+   * 用户会以为那就是助手的完整答复 —— 错误必须与助手回复在表现上可区分。
+   */
+  function removeFailedAssistantMessage() {
+    setMessages((current) => {
+      const last = current[current.length - 1];
+      if (last?.role === 'assistant') {
         return current.slice(0, -1);
       }
       return current;
@@ -386,7 +427,21 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
         </aside>
 
         <section className="chat-panel">
-          {error ? <Alert className="chat-alert" type="error" showIcon message={error} /> : null}
+          {error ? (
+            <Alert
+              className="chat-alert"
+              type="error"
+              showIcon
+              message={error}
+              action={
+                errorCode === CHAT_THREAD_NOT_FOUND ? (
+                  <Button size="small" onClick={() => void startNewThread()}>
+                    新建咨询
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : null}
           <div className="chat-scroll">
             {loadingMessages ? (
               <div className="chat-loading"><Spin /></div>
@@ -1178,6 +1233,23 @@ function normalizeHistoryMessages(messages: ChatMessage[]): ChatMessage[] {
 
 function isUnauthorized(reason: unknown): boolean {
   return reason instanceof ApiError && reason.status === 401;
+}
+
+/**
+ * 把一次失败翻译成展示给用户的文案。
+ *
+ * 绝大多数情况直接用后端给的文案（它已经是可读中文）；
+ * 这里只对少数几个能给出**明确下一步**的错误码做差异化引导。
+ */
+function describeFailure(reason: unknown, fallback: string): string {
+  if (reason instanceof ApiError) {
+    if (reason.code === CHAT_THREAD_NOT_FOUND) {
+      // 会话不存在：明确告诉用户怎么办，而不是只丢一句"当前会话不存在"
+      return '当前会话不存在 或者 不属于当前用户，请新建咨询后重试';
+    }
+    return reason.message || fallback;
+  }
+  return reason instanceof Error ? reason.message : fallback;
 }
 
 function formatThreadTime(value: string): string {

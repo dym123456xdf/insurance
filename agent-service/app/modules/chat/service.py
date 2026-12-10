@@ -1,4 +1,5 @@
 import json
+from uuid import UUID
 
 from fastapi.sse import ServerSentEvent
 from langchain.messages import HumanMessage
@@ -6,9 +7,11 @@ from langchain_core.messages import AIMessage
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.thread_id import thread_config
-from app.core.exceptions import SystemException
+from app.common.error_responses import INTERNAL_ERROR_CODE
+from app.common.thread_id import normalize_thread_id, thread_config
+from app.core.exceptions import BusinessException, SystemException
 from app.core.logging import get_logger
+from app.core.messages import INTERNAL_ERROR_MESSAGE, SYSTEM_ERROR_MESSAGE
 from app.modules.chat_thread.repository import ChatThreadRepository
 from app.modules.chat_thread.exceptions import ChatThreadNotFoundException
 from .schema import ChatRequest
@@ -16,28 +19,71 @@ from ...agents.schemas import InsuranceAgentContext
 
 logger = get_logger(__name__)
 
-# 模型/服务异常时给用户看的话术。
-# 刻意不把异常原文（如 401 鉴权失败详情）透给前端，只给一句友好的提示，
-# 真实原因留在服务端日志里。
-SERVICE_ERROR_MESSAGE = "智能助手暂时开小差了，请稍后再试~"
+# 流内错误事件的契约（与 REST 错误响应同构）：
+#   event: error
+#   data: {"code": "<错误码>", "message": "<对客文案>"}
+#
+# **为什么错误码取自异常的归类结果，而不是写死的字面量：**
+# 系统异常明明带着 SYSTEM_ERROR，到了 SSE 侧却变成 INTERNAL_ERROR，
+# 监控按错误码聚合直接失真。所以这里一律读 `e.code`。
+#
+# **为什么不再补发一条 `event: message`：**
+# 那会让前端把错误渲染成一个"外观与正常助手回复无异"的聊天气泡，
+# 用户分不清"这是回答"还是"这是故障"。错误必须与助手回复在表现上可区分。
+#
+# **为什么错误文案取自 app/core/messages.py：**
+# 对客文案的唯一事实来源，保证同一个失败原因在 REST 路径与 SSE 路径说同一句话。
 
 
 class ChatService:
 
-    def __init__(self, session: AsyncSession, agent: CompiledStateGraph):
+    def __init__(
+        self,
+        session: AsyncSession,
+        agent: CompiledStateGraph,
+        chat_request: ChatRequest | None = None,
+    ):
         self.agent = agent
         self.repository = ChatThreadRepository(session)
+        # 本轮请求体：由路由的依赖注入带入（响应开始之前就要校验会话可见性）
+        self.chat_request = chat_request
+
+    async def ensure_thread_visible(self, user_id: int, thread_id: str) -> str:
+        """校验当前会话对当前用户可见，返回规范 thread_id；不可见时抛业务异常。
+
+        **为什么这一步必须在响应开始之前做：**
+        SSE 的响应头在第一个数据块之前就发出去了。一旦头已发出，
+        就再也无法用 HTTP 状态码表达"会话不存在"——异常只会变成一个断掉的流，
+        前端连错误码都拿不到（历史查询 / 删除 / 重命名三个入口不受影响，
+        因为它们不是流式响应）。所以路由层先校验，再开始流。
+
+        **为什么非法格式按"不存在"处理：**
+        会话 ID 来自客户端，可能是任意字符串；chat_threads.id 是 UUID 列，
+        非法格式直接丢给数据库查会在 asyncpg 层抛类型错误（500）。
+        先归一：解析不了就是"查不到"，与其它三个入口的处理完全一致。
+
+        刻意**不区分**"不存在"与"不属于你"，与其它三个入口保持一致。
+        """
+        try:
+            thread_id_str = normalize_thread_id(thread_id)
+        except ValueError as e:
+            logger.warning(
+                "会话 ID 不是合法 UUID，按不存在处理", thread_id=thread_id, reason=str(e)
+            )
+            raise ChatThreadNotFoundException() from e
+
+        chat_thread = await self.repository.required_owner(user_id, UUID(thread_id_str))
+        if not chat_thread:
+            raise ChatThreadNotFoundException()
+        return thread_id_str
 
     async def chat_stream(self, user_id: int, request: ChatRequest):
         """实现Agent流式对话的函数"""
 
-        # 1.校验，判断当前thread_id是否属于当前用户
-        chat_thread = await self.repository.required_owner(user_id, request.thread_id)
-        if not chat_thread:
-            # 指定会话不属于当前用户
-            raise ChatThreadNotFoundException()
+        # 注意：会话归属校验已在路由层完成（见 ensure_thread_visible），
+        # 这里不再重复查库 —— 流一旦开始，就再也没有机会表达"会话不存在"。
 
-        # 2.组织消息
+        # 1.组织消息
         _input = {"messages": [HumanMessage(request.message)]}
 
         # 3.组织config，实现会话记忆
@@ -70,23 +116,32 @@ class ChatService:
                         yield ServerSentEvent(data=data.text, event="message")
                     elif data.get('delta') and data['delta'].get('text'):
                         yield ServerSentEvent(data=data['delta'].get('text'), event="message")
+        except BusinessException as e:
+            # 流内业务异常：必须携带它自己的业务错误码，
+            # 否则用户的错会被说成"服务器内部错误"。
+            logger.exception("业务异常，结束本轮流式响应")
+            yield ServerSentEvent(
+                data=json.dumps({"code": e.code, "message": e.message}, ensure_ascii=False),
+                event="error",
+            )
         except SystemException as e:
             # 系统异常（模型挂了、依赖挂了……）：真实原因已由底层打过堆栈，这里只补上下文
             logger.exception("系统异常，结束本轮流式响应")
-            # error 事件带结构化错误码，供前端做统一处理
+            # 错误码取自异常自身（SYSTEM_ERROR），文案取系统异常的固定对客文案，
+            # 与 REST 路径逐字一致。
             yield ServerSentEvent(
-                data=json.dumps({"code": e.code, "message": SERVICE_ERROR_MESSAGE}, ensure_ascii=False),
+                data=json.dumps({"code": e.code, "message": SYSTEM_ERROR_MESSAGE}, ensure_ascii=False),
                 event="error",
             )
-            # message 事件让当前前端也能直接把这句话显示在聊天气泡里
-            yield ServerSentEvent(data=SERVICE_ERROR_MESSAGE, event="message")
         except Exception:
             # 兜底：任何未预料的异常都不能让前端拿到断流
             logger.exception("对话流异常中断")
             yield ServerSentEvent(
-                data=json.dumps({"code": "INTERNAL_ERROR", "message": SERVICE_ERROR_MESSAGE}, ensure_ascii=False),
+                data=json.dumps(
+                    {"code": INTERNAL_ERROR_CODE, "message": INTERNAL_ERROR_MESSAGE},
+                    ensure_ascii=False,
+                ),
                 event="error",
             )
-            yield ServerSentEvent(data=SERVICE_ERROR_MESSAGE, event="message")
 
         yield ServerSentEvent(data="END", event="done")
