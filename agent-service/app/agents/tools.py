@@ -7,7 +7,7 @@ from app.agents.schemas import InsuranceAgentContext
 from app.core.exceptions import BusinessException, SystemException
 from app.core.logging import get_logger
 from app.infra.database import async_session_scope
-from app.infra.errors import INFRASTRUCTURE_ERRORS
+from app.infra.exceptions import INFRASTRUCTURE_EXCEPTIONS
 from app.modules.product.models import Product
 from app.modules.product.schemas import ProductCandidate
 from app.modules.product.service import ProductService
@@ -52,7 +52,7 @@ async def query_candidate_products(
                 premium_budget,
                 limit_per_category
             )
-    except INFRASTRUCTURE_ERRORS as e:
+    except INFRASTRUCTURE_EXCEPTIONS as e:
         logger.exception("工具 query_candidate_products 的数据库操作失败")
         raise SystemException(cause=e) from e
 
@@ -136,7 +136,7 @@ async def save_insurance_plan(
             "status": "error",
             "message": e.message,
         }
-    except INFRASTRUCTURE_ERRORS as e:
+    except INFRASTRUCTURE_EXCEPTIONS as e:
         # 依赖类故障（数据库挂了）：归类为系统异常，错误码 SYSTEM_ERROR，
         # 与接口路径上的同一故障保持一致，监控才能聚合到一起。
         logger.exception("工具 save_insurance_plan 的数据库操作失败")

@@ -4,8 +4,8 @@ import json
 import tempfile
 from pathlib import Path
 
+from app.rag.eval.exceptions import GoldenSetException
 from app.rag.eval.golden_set import (
-    GoldenSetError,
     compute_sha256,
     load_golden_set,
     select_evaluable_cases,
@@ -74,7 +74,7 @@ class TestLoadValid:
         with tempfile.TemporaryDirectory() as tmp:
             try:
                 load_golden_set(Path(tmp) / "nope.jsonl")
-            except GoldenSetError as exc:
+            except GoldenSetException as exc:
                 assert "不存在" in str(exc)
             else:
                 raise AssertionError("文件不存在时应当报错")
@@ -85,7 +85,7 @@ class TestLoadValid:
             path.write_text("{不是 json}\n", encoding="utf-8")
             try:
                 load_golden_set(path)
-            except GoldenSetError as exc:
+            except GoldenSetException as exc:
                 assert "JSON" in str(exc)
             else:
                 raise AssertionError("非法 JSON 应当报错")
@@ -100,7 +100,7 @@ class TestFieldValidation:
             path = _write_jsonl(Path(tmp), [row])
             try:
                 load_golden_set(path)
-            except GoldenSetError as exc:
+            except GoldenSetException as exc:
                 assert "id" in str(exc)
             else:
                 raise AssertionError("缺 id 应当报错")
@@ -112,7 +112,7 @@ class TestFieldValidation:
             path = _write_jsonl(Path(tmp), [row])
             try:
                 load_golden_set(path)
-            except GoldenSetError as exc:
+            except GoldenSetException as exc:
                 assert "product_id" in str(exc)
             else:
                 raise AssertionError("缺 product_id 应当报错")
@@ -124,7 +124,7 @@ class TestFieldValidation:
             path = _write_jsonl(Path(tmp), [row])
             try:
                 load_golden_set(path)
-            except GoldenSetError as exc:
+            except GoldenSetException as exc:
                 assert "query" in str(exc)
             else:
                 raise AssertionError("缺 query 应当报错")
@@ -136,7 +136,7 @@ class TestFieldValidation:
             path = _write_jsonl(Path(tmp), [row])
             try:
                 load_golden_set(path)
-            except GoldenSetError as exc:
+            except GoldenSetException as exc:
                 assert "expected_section_paths" in str(exc)
             else:
                 raise AssertionError("空期望路径应当报错")
@@ -148,7 +148,7 @@ class TestFieldValidation:
             path = _write_jsonl(Path(tmp), [row])
             try:
                 load_golden_set(path)
-            except GoldenSetError as exc:
+            except GoldenSetException as exc:
                 assert "expected_section_paths" in str(exc)
             else:
                 raise AssertionError("空路径应当报错")
@@ -158,7 +158,7 @@ class TestFieldValidation:
             path = _write_jsonl(Path(tmp), [_valid_row("dup-01"), _valid_row("dup-01")])
             try:
                 load_golden_set(path)
-            except GoldenSetError as exc:
+            except GoldenSetException as exc:
                 assert "dup-01" in str(exc)
             else:
                 raise AssertionError("重复 id 应当报错")
@@ -170,7 +170,7 @@ class TestFieldValidation:
             path = _write_jsonl(Path(tmp), [row])
             try:
                 load_golden_set(path)
-            except GoldenSetError as exc:
+            except GoldenSetException as exc:
                 assert "med-007-03" in str(exc)
             else:
                 raise AssertionError("缺字段应当报错")
@@ -183,7 +183,7 @@ class TestProductIdValidation:
             path = _write_jsonl(Path(tmp), [_valid_row("bad-01", product_id=99)])
             try:
                 load_golden_set(path, valid_product_ids={1, 2, 3})
-            except GoldenSetError as exc:
+            except GoldenSetException as exc:
                 assert "99" in str(exc)
             else:
                 raise AssertionError("非法 product_id 应当报错")

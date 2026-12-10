@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import (
 from app.core.config import settings
 from app.core.exceptions import SystemException
 from app.core.logging import get_logger
-from app.infra.errors import INFRASTRUCTURE_ERRORS
+from app.infra.exceptions import INFRASTRUCTURE_EXCEPTIONS
 
 logger = get_logger(__name__)
 
@@ -68,7 +68,7 @@ async def get_session() -> AsyncGenerator[AsyncSession, None]:
     （查询报错、提交失败、连接池耗尽、DB 宕机……）统一收敛成 SystemException。
     对前端来说它们是同一件事：服务暂时不可用，不是用户的错。
 
-    捕获范围是 app.infra.errors 里的"基础设施类异常"清单，不是 SQLAlchemyError 一家：
+    捕获范围是 app.infra.exceptions 里的"基础设施类异常"清单，不是 SQLAlchemyError 一家：
     数据库只是依赖之一，socket 层连接失败、asyncio 超时同样是"依赖挂了"，
     它们的语义和数据库失败完全一样，不该以 500 暴露。
 
@@ -80,7 +80,7 @@ async def get_session() -> AsyncGenerator[AsyncSession, None]:
     async with async_session_scope() as session:
         try:
             yield session  # 请求结束自动关闭 session 并归还连接
-        except INFRASTRUCTURE_ERRORS as e:
+        except INFRASTRUCTURE_EXCEPTIONS as e:
             logger.exception("数据库操作失败")
             raise SystemException(cause=e) from e
 

@@ -30,9 +30,10 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
+from app.rag.eval.exceptions import GoldenSetException
+
 __all__ = [
     "GoldenCase",
-    "GoldenSetError",
     "load_golden_set",
     "select_evaluable_cases",
     "compute_sha256",
@@ -44,14 +45,6 @@ DEFAULT_FIXTURE_INDEX_NAME = "index.json"
 
 # 必填字段：缺任何一个都要报错，不允许静默跳过
 _REQUIRED_FIELDS = ("id", "product_id", "query", "expected_section_paths")
-
-
-class GoldenSetError(Exception):
-    """评测集不合法。
-
-    错误信息里必须包含「哪一条用例」与「缺哪个字段」，
-    否则使用者只能靠猜——这是评测集唯一的人工接口，报错信息就是 UI。
-    """
 
 
 @dataclass(frozen=True)
@@ -121,16 +114,16 @@ def load_fixture_index(fixtures_dir: Path | str) -> dict[int, dict[str, Any]]:
     try:
         raw = json.loads(index_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
-        raise GoldenSetError(f"fixture 索引文件解析失败：{index_path}：{exc}") from exc
+        raise GoldenSetException(f"fixture 索引文件解析失败：{index_path}：{exc}") from exc
 
     entries = raw.get("fixtures", raw) if isinstance(raw, dict) else {}
     if not isinstance(entries, dict):
-        raise GoldenSetError(f"fixture 索引文件格式错误：{index_path}")
+        raise GoldenSetException(f"fixture 索引文件格式错误：{index_path}")
 
     indexed: dict[int, dict[str, Any]] = {}
     for key, entry in entries.items():
         if not isinstance(entry, dict):
-            raise GoldenSetError(f"fixture 索引条目格式错误：{index_path} 的 {key}")
+            raise GoldenSetException(f"fixture 索引条目格式错误：{index_path} 的 {key}")
         product_id = int(entry.get("product_id", key))
         indexed[product_id] = entry
     return indexed
@@ -139,18 +132,18 @@ def load_fixture_index(fixtures_dir: Path | str) -> dict[int, dict[str, Any]]:
 def _validate_paths(case_id: str, paths: Any) -> list[list[str]]:
     """校验 `expected_section_paths`。"""
     if not isinstance(paths, list) or not paths:
-        raise GoldenSetError(
+        raise GoldenSetException(
             f"用例 {case_id} 的 expected_section_paths 必须是非空列表，实际是 {paths!r}"
         )
     normalized: list[list[str]] = []
     for index, path in enumerate(paths):
         if not isinstance(path, list) or not path:
-            raise GoldenSetError(
+            raise GoldenSetException(
                 f"用例 {case_id} 的 expected_section_paths[{index}] 必须是非空字符串列表，"
                 f"实际是 {path!r}"
             )
         if not all(isinstance(part, str) and part.strip() for part in path):
-            raise GoldenSetError(
+            raise GoldenSetException(
                 f"用例 {case_id} 的 expected_section_paths[{index}] 含空串或非字符串元素：{path!r}"
             )
         normalized.append(list(path))
@@ -164,7 +157,7 @@ def _parse_case(raw: dict[str, Any], line_no: int) -> GoldenCase:
 
     missing = [field_name for field_name in _REQUIRED_FIELDS if not raw.get(field_name)]
     if missing:
-        raise GoldenSetError(f"{label} 缺少必填字段：{', '.join(missing)}")
+        raise GoldenSetException(f"{label} 缺少必填字段：{', '.join(missing)}")
 
     paths = _validate_paths(str(case_id), raw["expected_section_paths"])
 
@@ -270,12 +263,12 @@ def load_golden_set(
         决定**——加载器不替调用方做过滤决定，但也不会把未校验的用例藏起来。
 
     Raises:
-        GoldenSetError: 文件不存在、JSON 非法、字段缺失、`id` 重复、
+        GoldenSetException: 文件不存在、JSON 非法、字段缺失、`id` 重复、
             `product_id` 不合法。
     """
     golden_path = Path(path)
     if not golden_path.exists():
-        raise GoldenSetError(f"评测集文件不存在：{golden_path}")
+        raise GoldenSetException(f"评测集文件不存在：{golden_path}")
 
     valid_ids = set(valid_product_ids) if valid_product_ids is not None else None
 
@@ -291,20 +284,20 @@ def load_golden_set(
         try:
             raw = json.loads(stripped)
         except json.JSONDecodeError as exc:
-            raise GoldenSetError(f"评测集第 {line_no} 行不是合法 JSON：{exc}") from exc
+            raise GoldenSetException(f"评测集第 {line_no} 行不是合法 JSON：{exc}") from exc
         if not isinstance(raw, dict):
-            raise GoldenSetError(f"评测集第 {line_no} 行不是 JSON 对象：{stripped!r}")
+            raise GoldenSetException(f"评测集第 {line_no} 行不是 JSON 对象：{stripped!r}")
 
         case = _parse_case(raw, line_no)
 
         if case.id in seen_ids:
-            raise GoldenSetError(
+            raise GoldenSetException(
                 f"评测集 id 重复：{case.id!r}（第 {seen_ids[case.id]} 行与第 {line_no} 行）"
             )
         seen_ids[case.id] = line_no
 
         if valid_ids is not None and case.product_id not in valid_ids:
-            raise GoldenSetError(
+            raise GoldenSetException(
                 f"用例 {case.id} 引用了不存在的产品 product_id={case.product_id}，"
                 f"合法值：{sorted(valid_ids)}"
             )

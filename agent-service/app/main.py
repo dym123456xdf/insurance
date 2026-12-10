@@ -4,7 +4,9 @@
 
 | 想改什么 | 去哪个文件 |
 | --- | --- |
-| 对外错误契约（错误码、状态码中文文案） | `app/common/error_responses.py` |
+| 异常类（业务异常、系统异常）与依赖故障清单 | `app/core/exceptions.py`、`app/infra/exceptions.py` |
+| 对客文案（用户会看到的那句话） | `app/core/messages.py` |
+| 对外错误契约（错误码、响应体字段集合） | `app/common/error_contract.py` |
 | 全局异常处理器（异常 → 统一响应） | `app/common/exception_handlers.py` |
 | 资源生命周期（业务库 / Checkpointer / Agent 的开与关） | `app/lifecycle.py` |
 | 业务接口 | `app/modules/<模块>/router.py` |

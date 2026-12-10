@@ -19,7 +19,7 @@ from contextlib import contextmanager
 
 import app.rag.retriever as retriever_module
 from app.core.config import settings
-from app.rag.reranker import RerankUnavailableError
+from app.rag.reranker import RerankUnavailableException
 from app.rag.retriever import ParentChunkRetriever
 
 
@@ -271,7 +271,7 @@ class TestRerankStage:
             dense=[[_hit(1, "甲", "p1"), _hit(2, "乙", "p2")]],
         )
         _FakeRepository.existing = {"p1", "p2"}
-        reranker = _FakeReranker(error=RerankUnavailableError("重排服务连接失败"))
+        reranker = _FakeReranker(error=RerankUnavailableException("重排服务连接失败"))
 
         with _patched():
             parents = await _retriever(client, reranker).retrieve("等待期", 3, 1)

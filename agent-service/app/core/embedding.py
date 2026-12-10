@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from app.core.exceptions import EmbeddingConfigException
+
 # 已知的 embedding 模型 → 原生输出维度。
 #
 # 只有「原生维度已知」的模型才做硬校验：维度配错时，配置里写一个更小的值并不等于
@@ -30,15 +32,6 @@ NATIVE_DIMENSIONS: dict[str, int] = {
 # collection 描述里的指纹格式：embedding_model=<模型名>;dimensions=<维度>
 FINGERPRINT_MODEL_KEY = "embedding_model"
 FINGERPRINT_DIMENSIONS_KEY = "dimensions"
-
-
-class EmbeddingConfigError(ValueError):
-    """embedding 配置非法（模型与维度对不上）。
-
-    用 `ValueError` 而不是项目里的 `BusinessException` / `SystemException`：
-    前者是「用户请求参数不对」，后者是「对外返回 5xx 的系统故障」，
-    而这里是**启动期的配置错误**——进程压根不该起来，谁也看不到它的 HTTP 响应体。
-    """
 
 
 @dataclass(frozen=True)
@@ -70,7 +63,7 @@ class EmbeddingConfig:
 def resolve_embedding_config(model: str, dimensions: int) -> EmbeddingConfig:
     """校验 embedding 模型与维度的组合，返回解析结果。
 
-    模型在注册表内且维度 ≠ 原生维度 → 抛 `EmbeddingConfigError`（错误信息里必须写出
+    模型在注册表内且维度 ≠ 原生维度 → 抛 `EmbeddingConfigException`（错误信息里必须写出
     该模型的原生维度，否则用户无从下手）。
     模型不在注册表内（用户自定义模型）→ 不阻塞，只在 `warning` 里提醒。
 
@@ -78,7 +71,7 @@ def resolve_embedding_config(model: str, dimensions: int) -> EmbeddingConfig:
     """
     native = NATIVE_DIMENSIONS.get(model)
     if native is not None and native != dimensions:
-        raise EmbeddingConfigError(
+        raise EmbeddingConfigException(
             f"embedding 模型 {model} 的原生维度是 {native}，"
             f"与配置的 {dimensions} 不一致。"
             f"该模型不支持维度截断，请把维度配置改为 {native}"

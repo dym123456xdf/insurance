@@ -12,7 +12,8 @@ import json
 
 import httpx
 
-from app.rag.reranker import LlamaCppReranker, RerankUnavailableError
+from app.rag.exceptions import RerankUnavailableException
+from app.rag.reranker import LlamaCppReranker
 
 
 def _reranker(handler, **kwargs) -> LlamaCppReranker:
@@ -127,7 +128,7 @@ class TestRerankResponseParsing:
 
 
 class TestRerankUnavailable:
-    """失败路径统一抛 RerankUnavailableError（上层据此降级）。"""
+    """失败路径统一抛 RerankUnavailableException（上层据此降级）。"""
 
     async def test_connection_error_raises(self):
         """连接失败。"""
@@ -137,10 +138,10 @@ class TestRerankUnavailable:
         reranker = _reranker(handler)
         try:
             await reranker.rerank("等待期", ["甲"], 1)
-        except RerankUnavailableError as exc:
+        except RerankUnavailableException as exc:
             assert "连接失败" in str(exc)
         else:
-            raise AssertionError("期望抛出 RerankUnavailableError")
+            raise AssertionError("期望抛出 RerankUnavailableException")
 
     async def test_timeout_raises(self):
         """超时。"""
@@ -150,10 +151,10 @@ class TestRerankUnavailable:
         reranker = _reranker(handler)
         try:
             await reranker.rerank("等待期", ["甲"], 1)
-        except RerankUnavailableError as exc:
+        except RerankUnavailableException as exc:
             assert "超时" in str(exc)
         else:
-            raise AssertionError("期望抛出 RerankUnavailableError")
+            raise AssertionError("期望抛出 RerankUnavailableException")
 
     async def test_non_2xx_raises(self):
         """非 2xx（例如模型还在加载时返回 503）。"""
@@ -163,10 +164,10 @@ class TestRerankUnavailable:
         reranker = _reranker(handler)
         try:
             await reranker.rerank("等待期", ["甲"], 1)
-        except RerankUnavailableError as exc:
+        except RerankUnavailableException as exc:
             assert "503" in str(exc)
         else:
-            raise AssertionError("期望抛出 RerankUnavailableError")
+            raise AssertionError("期望抛出 RerankUnavailableException")
 
     async def test_invalid_json_raises(self):
         """响应体不是合法 JSON。"""
@@ -176,10 +177,10 @@ class TestRerankUnavailable:
         reranker = _reranker(handler)
         try:
             await reranker.rerank("等待期", ["甲"], 1)
-        except RerankUnavailableError as exc:
+        except RerankUnavailableException as exc:
             assert "无法解析" in str(exc)
         else:
-            raise AssertionError("期望抛出 RerankUnavailableError")
+            raise AssertionError("期望抛出 RerankUnavailableException")
 
     async def test_missing_results_key_raises(self):
         """响应体缺 `results` 字段。"""
@@ -189,10 +190,10 @@ class TestRerankUnavailable:
         reranker = _reranker(handler)
         try:
             await reranker.rerank("等待期", ["甲"], 1)
-        except RerankUnavailableError:
+        except RerankUnavailableException:
             pass
         else:
-            raise AssertionError("期望抛出 RerankUnavailableError")
+            raise AssertionError("期望抛出 RerankUnavailableException")
 
     async def test_missing_score_field_raises(self):
         """结果项既没有 relevance_score 也没有 score。"""
@@ -202,7 +203,7 @@ class TestRerankUnavailable:
         reranker = _reranker(handler)
         try:
             await reranker.rerank("等待期", ["甲"], 1)
-        except RerankUnavailableError:
+        except RerankUnavailableException:
             pass
         else:
-            raise AssertionError("期望抛出 RerankUnavailableError")
+            raise AssertionError("期望抛出 RerankUnavailableException")

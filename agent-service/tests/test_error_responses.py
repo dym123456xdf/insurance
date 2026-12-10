@@ -4,14 +4,14 @@
 这正是把错误翻译逻辑从 `main.py` 的闭包里抽出来的意义。
 """
 
-from app.common.error_responses import (
+from app.common.error_contract import (
     HTTP_ERROR_CODE,
-    HTTP_ERROR_FALLBACK_MESSAGE,
     INTERNAL_ERROR_CODE,
     VALIDATION_ERROR_CODE,
     build_error_body,
     resolve_http_message,
 )
+from app.core.messages import HTTP_ERROR_FALLBACK_MESSAGE
 
 
 class TestResolveHttpMessage:

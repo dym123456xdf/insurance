@@ -8,8 +8,10 @@
 
 **职责边界：**
 - 这里只做"翻译 + 记日志"：决定响应体长什么样、状态码是多少；
-- 翻译规则（文案表、错误码）放在 `app.common.error_responses`（纯函数，可单测）；
-- 异常类本身定义在 `app.core.exceptions`（最底层）。
+- 对外错误契约（错误码、响应体字段集合、翻译规则）放在 `app.common.error_contract`
+  （纯函数，可单测）—— 本文件只负责**把异常接到那份契约上**；
+- 对客文案放在 `app.core.messages`（唯一事实来源）；
+- 异常类本身定义在 `app.core.exceptions`（及各层 `exceptions.py`，最底层）。
 """
 
 import uuid
@@ -20,16 +22,15 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from app.common.error_responses import (
+from app.common.error_contract import (
     HTTP_ERROR_CODE,
     INTERNAL_ERROR_CODE,
-    INTERNAL_ERROR_MESSAGE,
     VALIDATION_ERROR_CODE,
-    VALIDATION_ERROR_MESSAGE,
     build_error_body,
     resolve_http_message,
 )
 from app.core.exceptions import BusinessException, SystemException
+from app.core.messages import INTERNAL_ERROR_MESSAGE, VALIDATION_ERROR_MESSAGE
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)

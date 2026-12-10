@@ -1,12 +1,17 @@
 """对客文案的**唯一事实来源**。
 
+**这里装的是全部面向用户的文案**——一句话只要用户会看到，它就住在这里：
+异常类自带的文案、HTTP 状态码对应的文案、参数校验失败与兜底文案。
+其它模块（`common/error_contract.py` 的错误码与响应体形状、
+`common/exception_handlers.py` 的处理器注册）只引用，不重新定义。
+
 **为什么放在 core 层（最底层）：**
 core 是所有层的地基（common / modules / agents 都建立在它之上），文案常量放在这里，
-所有层都能引用而不产生反向依赖。反过来若放在 `common/error_responses.py`，
+所有层都能引用而不产生反向依赖。反过来若放在 `common/error_contract.py`，
 `core/exceptions.py` 里的 `SystemException.message` 就要反向依赖 common，破坏分层。
 
 **为什么要集中：**
-同一个"服务故障"过去分散在五处各写一句（`core/exceptions.py`、`common/error_responses.py`、
+同一个"服务故障"过去分散在五处各写一句（`core/exceptions.py`、`common/error_contract.py`、
 `modules/chat/service.py`、`agents/orchestrator.py`、`agents/middleware.py`），结果同一个故障
 在 REST 路径与 SSE 路径说两套话，`orchestrator.py` 与 `chat/service.py` 还逐字重复了同一句。
 集中之后，"同一失败原因 → 同一句文案"从"靠自觉"变成"只有一个地方能改"。
@@ -44,3 +49,21 @@ CHAT_SERVICE_ERROR_MESSAGE = "智能助手暂时开小差了，请稍后再试~"
 #   业务失败 → 该业务异常自己的可行动消息（"换个参数就好"）；
 #   未归类   → 本常量（不暗示"稍后重试就能成功"，那是在掩盖代码 bug）。
 TOOL_FAILURE_MESSAGE = "工具暂时不可用，请稍后再试"
+
+# HTTP 状态码 → 可直接展示给用户的中文文案。
+# 用于框架自己抛出的那几类 HTTP 异常（路由不存在、方法不允许、未授权、无权限）。
+# 只收录前端真正会遇到的几类，其余走兜底文案（HTTP_ERROR_FALLBACK_MESSAGE）。
+HTTP_STATUS_MESSAGES: dict[int, str] = {
+    401: "未登录或登录已过期",
+    403: "没有访问权限",
+    404: "请求的接口不存在",
+    405: "请求方法不被允许",
+}
+
+# 未命中状态码映射时的统一兜底文案（不透出英文原文）。
+# 用于"框架抛了 HTTP 异常，但这个状态码没有专门文案"的情况。
+HTTP_ERROR_FALLBACK_MESSAGE = "请求失败，请稍后重试"
+
+# 参数校验失败的统一文案（字段级英文详情只进服务端日志）。
+# 用于请求体不合法（422）——这是用户的错，措辞不能说成"服务器内部错误"。
+VALIDATION_ERROR_MESSAGE = "请求参数不合法"

@@ -25,10 +25,10 @@ from typing import Any
 
 from app.core.config import settings
 from app.core.embedding import (
-    EmbeddingConfigError,
     build_embedding_fingerprint,
     check_embedding_fingerprint,
 )
+from app.core.exceptions import EmbeddingConfigException
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -71,7 +71,7 @@ def _check_collection_embedding(vector_store: Any) -> None:
         return
 
     if not check.is_match:
-        raise EmbeddingConfigError(check.message)
+        raise EmbeddingConfigException(check.message)
 
     logger.info(check.message)
 

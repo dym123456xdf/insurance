@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.common.thread_id import normalize_thread_id, thread_config
 from app.core.exceptions import SystemException
 from app.core.logging import get_logger
-from app.infra.errors import INFRASTRUCTURE_ERRORS
+from app.infra.exceptions import INFRASTRUCTURE_EXCEPTIONS
 
 from .exceptions import ChatThreadNotFoundException
 from .repository import ChatThreadRepository
@@ -84,7 +84,7 @@ class ChatThreadService:
             #    否则大写/带花括号的 ID 会删不掉对话写入时落库的记录。
             try:
                 await self.agent.checkpointer.adelete_thread(thread_id_str)
-            except INFRASTRUCTURE_ERRORS as e:
+            except INFRASTRUCTURE_EXCEPTIONS as e:
                 logger.exception("删除会话历史消息失败", thread_id=id)
                 raise SystemException(cause=e) from e
             # 3.删除会话

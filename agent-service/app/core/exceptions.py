@@ -81,3 +81,12 @@ class SystemException(Exception):
         """
         super().__init__(self.message)
         self.cause = cause
+
+
+class EmbeddingConfigException(ValueError):
+    """embedding 配置非法（模型与维度对不上）。
+
+    用 `ValueError` 而不是项目里的 `BusinessException` / `SystemException`：
+    前者是「用户请求参数不对」，后者是「对外返回 5xx 的系统故障」，
+    而这里是**启动期的配置错误**——进程压根不该起来，谁也看不到它的 HTTP 响应体。
+    """

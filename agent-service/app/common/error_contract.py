@@ -1,7 +1,21 @@
-"""对外错误响应契约：错误码常量、状态码中文文案映射、响应体构造。
+"""对外错误契约：错误码、响应体字段集合、状态码→文案的翻译规则。
+
+**本文件讲的是「对外契约」，不是「异常」，也不是「文案」——四者的分工：**
+- `app/core/exceptions.py`（及各层 `exceptions.py`）：定义**异常类**，
+  回答"这次失败是哪一类"（业务失败 / 依赖故障 / 未预期）；
+- `app/core/messages.py`：**对客文案**的唯一事实来源，
+  回答"这句话怎么说"；
+- **本文件**：**对外契约**——错误码取值、响应体字段集合、翻译规则，
+  回答"客户端怎么解析这次失败"；
+- `app/common/exception_handlers.py`：注册 FastAPI 的**异常处理器**，
+  负责在运行时把异常接到本契约上。
+
+**错误码是给机器读的，文案是给人读的，各有一个家。**
+本文件只放机器可读的错误码与响应体结构，不定义任何面向用户的文案常量——
+那些在 `app/core/messages.py`。
 
 **为什么放在 common 层（core 之上、modules 之下）：**
-错误响应体是【跨业务模块复用的对外契约】，与既有的 `common/schemas.py`
+错误契约是【跨业务模块复用的对外契约】，与既有的 `common/schemas.py`
 （BaseSchema / PageResult）同族。core 层只定义"有哪些异常、什么语义"
 （`core/exceptions.py`），不应该知道 HTTP 响应体长什么样、文案怎么翻译——
 那是接口层的职责。
@@ -18,42 +32,20 @@ core 不反向依赖 common —— 分层方向保持一致。
 from http.client import responses as HTTP_STATUS_PHRASES
 from typing import Any
 
-from app.core.messages import INTERNAL_ERROR_MESSAGE
+from app.core.messages import HTTP_ERROR_FALLBACK_MESSAGE, HTTP_STATUS_MESSAGES
 
-# 对客文案统一放在 app/core/messages.py（唯一事实来源）。
-# 这里再导入一次并对外导出，是为了保持既有导入路径
-# `from app.common.error_responses import INTERNAL_ERROR_MESSAGE` 继续可用。
 __all__ = [
     "HTTP_ERROR_CODE",
-    "HTTP_ERROR_FALLBACK_MESSAGE",
-    "HTTP_STATUS_MESSAGES",
     "INTERNAL_ERROR_CODE",
-    "INTERNAL_ERROR_MESSAGE",
     "VALIDATION_ERROR_CODE",
-    "VALIDATION_ERROR_MESSAGE",
     "build_error_body",
     "resolve_http_message",
 ]
 
-# 统一契约里的错误码
+# 统一契约里的错误码（机器可读，前端按它做差异化引导、监控按它聚合）
 HTTP_ERROR_CODE = "HTTP_ERROR"
 VALIDATION_ERROR_CODE = "VALIDATION_ERROR"
 INTERNAL_ERROR_CODE = "INTERNAL_ERROR"
-
-# HTTP 状态码 -> 可直接展示给用户的中文文案
-# 只收录前端真正会遇到的几类，其余走兜底文案
-HTTP_STATUS_MESSAGES: dict[int, str] = {
-    401: "未登录或登录已过期",
-    403: "没有访问权限",
-    404: "请求的接口不存在",
-    405: "请求方法不被允许",
-}
-
-# 未命中状态码映射时的统一兜底文案（不透出英文原文）
-HTTP_ERROR_FALLBACK_MESSAGE = "请求失败，请稍后重试"
-
-# 参数校验失败的统一文案（字段级英文详情只进服务端日志）
-VALIDATION_ERROR_MESSAGE = "请求参数不合法"
 
 
 def resolve_http_message(status_code: int, detail: Any) -> str:

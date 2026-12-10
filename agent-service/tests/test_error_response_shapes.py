@@ -17,7 +17,7 @@
 from fastapi import FastAPI
 from fastapi.testclient import TestClient as Client
 
-from app.common.error_responses import (
+from app.common.error_contract import (
     HTTP_ERROR_CODE,
     INTERNAL_ERROR_CODE,
     build_error_body,

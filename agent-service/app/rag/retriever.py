@@ -35,7 +35,8 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.infra.database import AsyncSessionFactory
 from app.rag import fusion
-from app.rag.reranker import LlamaCppReranker, Reranker, RerankUnavailableError
+from app.rag.exceptions import RerankUnavailableException
+from app.rag.reranker import LlamaCppReranker, Reranker
 from app.rag.repository import ParentChunkRepository
 from app.rag.rewriter import QueryRewriter, get_query_rewriter, is_rewrite_enabled
 
@@ -282,7 +283,7 @@ class ParentChunkRetriever:
         started = time.perf_counter()
         try:
             scored = await self._get_reranker().rerank(query, documents, len(candidates))
-        except RerankUnavailableError as exc:
+        except RerankUnavailableException as exc:
             meta["degraded"] = True
             meta["reason"] = str(exc)
             meta["ms"] = round((time.perf_counter() - started) * 1000)

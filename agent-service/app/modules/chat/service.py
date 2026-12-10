@@ -7,7 +7,7 @@ from langchain_core.messages import AIMessage
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.error_responses import INTERNAL_ERROR_CODE
+from app.common.error_contract import INTERNAL_ERROR_CODE
 from app.common.thread_id import normalize_thread_id, thread_config
 from app.core.exceptions import BusinessException, SystemException
 from app.core.logging import get_logger

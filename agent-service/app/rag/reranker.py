@@ -16,7 +16,7 @@
 ```
 
 **降级语义（design.md D5）**：连接失败 / 超时 / 非 2xx / 响应无法解析，统一抛
-`RerankUnavailableError`，由上层降级为 RRF 序返回。精排是"锦上添花"，
+`RerankUnavailableException`（定义在 `app/rag/exceptions.py`），由上层降级为 RRF 序返回。精排是"锦上添花"，
 不是"生死攸关"——`llama-server` 可能没启动、可能在加载模型、可能端口被占，
 让这些情况导致整个工具调用失败是把一个可选优化变成了硬依赖。
 """
@@ -28,6 +28,7 @@ from typing import Protocol, Sequence
 import httpx
 
 from app.core.logging import get_logger
+from app.rag.exceptions import RerankUnavailableException
 
 logger = get_logger(__name__)
 
@@ -36,14 +37,6 @@ DEFAULT_RERANK_BASE_URL = "http://127.0.0.1:8081"
 # 本机实测：30 条候选 ≈ 2.09s（CPU，无 Metal 加速），20 条 ≈ 1.38s。
 # 超时必须留够余量——配成 2.0s 会让默认配置 100% 触发降级，重排形同虚设。
 DEFAULT_RERANK_TIMEOUT = 10.0
-
-
-class RerankUnavailableError(Exception):
-    """重排服务不可用。
-
-    触发条件：连接失败 / 超时 / 非 2xx / 响应体无法解析。
-    异常信息里带具体原因，方便日志归因。
-    """
 
 
 class Reranker(Protocol):
@@ -111,16 +104,16 @@ class LlamaCppReranker:
             ) as client:
                 response = await client.post(url, json=payload)
         except httpx.TimeoutException as exc:
-            raise RerankUnavailableError(
+            raise RerankUnavailableException(
                 f"重排请求超时（{self._timeout}s）：{exc}"
             ) from exc
         except httpx.HTTPError as exc:
-            raise RerankUnavailableError(
+            raise RerankUnavailableException(
                 f"重排服务连接失败（{url}）：{exc}"
             ) from exc
 
         if response.status_code != 200:
-            raise RerankUnavailableError(
+            raise RerankUnavailableException(
                 f"重排服务返回 HTTP {response.status_code}：{response.text[:200]}"
             )
 
@@ -132,7 +125,7 @@ class LlamaCppReranker:
                 for item in results
             ]
         except (ValueError, KeyError, TypeError, IndexError) as exc:
-            raise RerankUnavailableError(
+            raise RerankUnavailableException(
                 f"重排响应无法解析：{exc}"
             ) from exc
 

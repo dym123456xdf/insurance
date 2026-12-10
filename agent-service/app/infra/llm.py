@@ -11,7 +11,7 @@ psycopg 连接池 + langgraph-checkpoint-postgres，本文件封装 langchain_op
 都不碰模型客户端。放在 core 会让 core 变成杂物袋，也会让「core 里放什么」
 的判据从"所有层都要用"退化成"看起来像底层"。
 
-项目自己的 `infra/errors.py` 已经确立了同一条先例：
+项目自己的 `infra/exceptions.py` 已经确立了同一条先例：
 "core 层不该反向依赖这些具体库，放到 core 会破坏分层"。
 """
 

@@ -9,12 +9,12 @@ pytest 不可用：.venv/bin/python -m tests.run_tests_stdlib tests/test_embeddi
 
 from app.core.embedding import (
     NATIVE_DIMENSIONS,
-    EmbeddingConfigError,
     build_embedding_fingerprint,
     check_embedding_fingerprint,
     parse_embedding_fingerprint,
     resolve_embedding_config,
 )
+from app.core.exceptions import EmbeddingConfigException
 
 
 class TestResolveEmbeddingConfig:
@@ -34,10 +34,10 @@ class TestResolveEmbeddingConfig:
         """bge-m3 + 512 → 抛错，且错误信息必须写出原生维度 1024。"""
         try:
             resolve_embedding_config("bge-m3", 512)
-        except EmbeddingConfigError as e:
+        except EmbeddingConfigException as e:
             message = str(e)
         else:
-            raise AssertionError("期望抛出 EmbeddingConfigError")
+            raise AssertionError("期望抛出 EmbeddingConfigException")
 
         assert "1024" in message, "错误信息必须指出模型原生维度"
         assert "bge-m3" in message, "错误信息必须指出是哪个模型"
@@ -46,10 +46,10 @@ class TestResolveEmbeddingConfig:
         """配大了同样不行——维度必须等于原生维度。"""
         try:
             resolve_embedding_config("bge-m3", 2048)
-        except EmbeddingConfigError as e:
+        except EmbeddingConfigException as e:
             message = str(e)
         else:
-            raise AssertionError("期望抛出 EmbeddingConfigError")
+            raise AssertionError("期望抛出 EmbeddingConfigException")
 
         assert "1024" in message
 

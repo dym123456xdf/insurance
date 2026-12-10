@@ -25,8 +25,8 @@ from app.agents.tools import query_candidate_products
 from app.common.exception_handlers import register_exception_handlers
 from app.core.exceptions import SystemException
 from app.infra import database
-from app.infra.errors import INFRASTRUCTURE_ERRORS
-from app.rag.reranker import RerankUnavailableError
+from app.infra.exceptions import INFRASTRUCTURE_EXCEPTIONS
+from app.rag.reranker import RerankUnavailableException
 
 
 class BrokenSession:
@@ -98,28 +98,28 @@ class TestInfrastructureErrorList:
     """依赖故障清单的内容。"""
 
     def test_database_errors_are_covered(self):
-        assert SQLAlchemyError in INFRASTRUCTURE_ERRORS
+        assert SQLAlchemyError in INFRASTRUCTURE_EXCEPTIONS
 
     def test_milvus_errors_are_covered(self):
         """向量库故障也是依赖故障。"""
-        assert MilvusException in INFRASTRUCTURE_ERRORS
+        assert MilvusException in INFRASTRUCTURE_EXCEPTIONS
 
     def test_third_party_http_errors_are_covered(self):
         """第三方 HTTP 服务故障也是依赖故障（超时是它的子类）。"""
-        assert httpx.HTTPError in INFRASTRUCTURE_ERRORS
+        assert httpx.HTTPError in INFRASTRUCTURE_EXCEPTIONS
         assert issubclass(httpx.TimeoutException, httpx.HTTPError)
 
     def test_generic_exception_is_excluded(self):
         """刻意不含 Exception 本身：代码缺陷不是依赖故障。"""
-        assert Exception not in INFRASTRUCTURE_ERRORS
+        assert Exception not in INFRASTRUCTURE_EXCEPTIONS
 
     def test_rerank_degradation_signal_is_excluded(self):
-        """刻意不含 RerankUnavailableError：它是 RAG 的有意降级信号，不是故障。"""
-        assert RerankUnavailableError not in INFRASTRUCTURE_ERRORS
+        """刻意不含 RerankUnavailableException：它是 RAG 的有意降级信号，不是故障。"""
+        assert RerankUnavailableException not in INFRASTRUCTURE_EXCEPTIONS
 
     def test_no_entry_is_the_bare_exception_base(self):
         """清单里不允许出现笼统的通用异常基类。"""
-        for entry in INFRASTRUCTURE_ERRORS:
+        for entry in INFRASTRUCTURE_EXCEPTIONS:
             assert entry is not Exception
             assert entry is not BaseException
 

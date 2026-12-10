@@ -12,10 +12,10 @@ pymilvus / httpx / asyncio / socket）。core 层不该反向依赖这些具体�
 两种失败的处置方式完全不同，边界必须清晰。否则真正的代码 bug 会被伪装成
 "服务暂时不可用"，线上就再也找不到了。
 
-**清单里刻意不含 `RerankUnavailableError`：**
+**清单里刻意不含 `RerankUnavailableException`：**
 它是 RAG 层的**有意降级信号**，不是故障。`rag-retrieval` 规格要求
 "重排服务不可用时降级为 RRF 序返回"，重排客户端自己先把 httpx 异常转成了
-`RerankUnavailableError`（见 `app/rag/reranker.py`），外层根本看不到 httpx 异常——
+`RerankUnavailableException`（见 `app/rag/exceptions.py`），外层根本看不到 httpx 异常——
 所以下面把 `httpx.HTTPError` 纳进来**不会**破坏降级行为。
 """
 
@@ -25,7 +25,7 @@ from pymilvus.exceptions import MilvusException
 from sqlalchemy.exc import SQLAlchemyError
 
 # 基础设施类失败：不是用户的错，是我依赖的组件坏了
-INFRASTRUCTURE_ERRORS: tuple[type[BaseException], ...] = (
+INFRASTRUCTURE_EXCEPTIONS: tuple[type[BaseException], ...] = (
     # 数据库（业务库）：连不上、查询报错、提交失败、连接池耗尽
     #（连接池等待超时的 sqlalchemy.exc.TimeoutError 已经是它的子类）
     SQLAlchemyError,
