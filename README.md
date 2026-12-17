@@ -28,6 +28,7 @@
 | 后端 | Python 3.14、FastAPI、LangGraph / LangChain、MiniMax（OpenAI 兼容） |
 | 存储 | PostgreSQL 16（业务库 + checkpoint）、Milvus 3（向量库 + BM25 全文检索）、MinIO（对象存储） |
 | 模型 | 本地 Ollama + `bge-m3`（embedding，1024 维）、本地 llama.cpp + `bge-reranker-v2-m3`（重排）、MiniMax（对话） |
+| 可观测性 | 本机自建 Langfuse v4.5.0（调用链追踪，SDK `langfuse>=4.5,<5`） |
 | 部署 | Docker Compose |
 
 ## 本地启动
@@ -150,6 +151,8 @@ npm run dev
 - **未预期异常多一个 `trace_id` 字段**：一个不可预测的错误编号，同时写进服务端日志。
   用户报障时报这个编号，运维就能在日志里定位到那次异常；它不含任何内部细节。
   业务异常与系统异常的响应体仍然只有 `code` 与 `message` 两个字段。
+  接入可观测性之后，`trace_id` 优先取当前那一轮的 Langfuse trace id，
+  拿不到（追踪未启用）时才回退为本地生成的 UUID（见下方「可观测性（Langfuse）」）。
 - **会话不存在一律 404**：对话写入、历史查询、历史删除、重命名四个入口完全一致，
   且刻意**不区分**"不存在"与"不属于你"（避免通过响应差异探测他人会话）。
 - **流式对话（SSE）的流内错误与接口错误同构**：失败时发 `event: error`，
@@ -159,6 +162,50 @@ npm run dev
   同一个失败原因在 REST 路径与 SSE 路径说同一句话。
 - **RAG 的有意降级不属于错误**：单路召回失败、重排不可用、查询改写失败都按既有规格降级，
   不会变成错误响应。
+
+## 可观测性（Langfuse）
+
+### 服务端是本机自建实例
+
+追踪后端是**本机 Docker 自建的 Langfuse v4.5.0**（`http://localhost:3000`），
+**本仓库不负责编排它**——它已经在本机跑着，仓库侧只通过 `.env` 配置地址与项目 API Key。
+
+> ⚠️ **`LANGFUSE_HOST` 必须是本机自建实例，不得指向 `cloud.langfuse.com` 等公网 SaaS。**
+> 上报内容包含用户提问、模型回答与保险条款正文，指向云端等于让这些内容离开本机。
+
+### SDK 为什么锁在 v4 线
+
+`agent-service/pyproject.toml` 里写的是 `langfuse>=4.5,<5`，实际解析到 **4.18.0**。
+
+Langfuse SDK **v5 要求服务端 ≥ 4.59 或 Cloud**，而本机服务端是 4.5.0——
+用 v5 属于不受支持的组合。上限 `<5` 是刻意的护栏：不限上限的话，一次
+`pip install -U` 就会把 SDK 静默升到 v5。升级服务端到 ≥ 4.59 之后可以直接升 v5，
+**埋点代码一个字都不用改**（v4 与 v5 的公开 API 面一致）。
+
+### 本地首次接入：三步
+
+1. **建项目取密钥**：打开 <http://localhost:3000> → 建一个项目 →
+   进入「项目设置 / Project Settings」→ 复制 **API Keys** 里的 Public Key 与 Secret Key。
+2. **写 `.env`**：把两个 key 填进 `agent-service/.env` 的
+   `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY`（其余配置项见 `.env.example`）。
+3. **起服务发一轮对话看 trace**：重跑 `uv run uvicorn app.main:app --reload --port 8001`，
+   问一句会触发检索的话（如「买完多久能退」），回到 Langfuse UI 的 Traces 页面，
+   就能看到这轮对话的调用树：意图识别 → Agent → 工具调用 → RAG 各子环节
+   （改写 / 稠密召回 / 稀疏召回 / 融合 / 精排 / 父块展开）→ 模型生成。
+
+### 关掉追踪
+
+改 `LANGFUSE_ENABLED=false` 重启服务即可。对话的响应内容、错误码、日志事件与关掉之前
+**完全一致**，只是不再向 Langfuse 上报任何数据；改回 `true` 即恢复。
+
+追踪**永远是旁路**：Langfuse 挂了、密钥错了、服务没起，对话都照常走完。
+未预期异常对外返回的 `trace_id` 在拿不到 trace id 时会回退为本地生成的 UUID，
+错误响应体的字段集合不变。
+
+### 与日志的关系
+
+日志（structlog）是**事件流契约**，被检索评测与 CI 门禁消费，事件名与字段一个字都不改；
+Langfuse 是**链路视图**，给人看。两者职责不同，不合并。
 
 ## 检索链路说明
 

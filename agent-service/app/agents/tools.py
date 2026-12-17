@@ -8,6 +8,15 @@ from app.core.exceptions import BusinessException, SystemException
 from app.core.logging import get_logger
 from app.infra.database import async_session_scope
 from app.infra.exceptions import INFRASTRUCTURE_EXCEPTIONS
+from app.infra.langfuse import observe
+from app.observability.agents import (
+    candidate_products_input,
+    candidate_products_output,
+    retrieve_clause_input,
+    retrieve_clause_output,
+    save_plan_input,
+    save_plan_output,
+)
 from app.modules.product.models import Product
 from app.modules.product.schemas import ProductCandidate
 from app.modules.product.service import ProductService
@@ -24,6 +33,12 @@ if TYPE_CHECKING:
 
 
 @tool
+@observe(
+    name="tool:query_candidate_products",
+    as_type="tool",
+    input_extractor=candidate_products_input,
+    output_extractor=candidate_products_output,
+)
 async def query_candidate_products(
     categories: list[str],
     premium_budget: Decimal | None = None,
@@ -37,7 +52,6 @@ async def query_candidate_products(
         premium_budget: 用户在对话中表达的保费预算（年缴），可选参数。它是**保费上限**：只返回产品自身的**最低年缴保费** `<=` 该预算的产品（即 `min_premium <= premium_budget`）。
         limit_per_category: 每个险种最多返回的产品数量，可选参数，默认5。
     """
-
     # 依赖类故障在**产生失败的位置**收敛成 SystemException：
     # 工具不走 FastAPI 的依赖注入，get_session 里的收敛对它无效；
     # 若不在这里收敛，数据库故障会以原始 SQLAlchemyError 逃逸到工具兜底，
@@ -58,9 +72,19 @@ async def query_candidate_products(
 
     # 3.返回给AI：收敛成显式的字段契约（不含 ORM 内部字段），
     #   model_dump(mode="json") 让 Decimal 变成十进制字符串，金额不丢精度
-    return [ProductCandidate.model_validate(p).model_dump(mode="json") for p in products]
+    # 上报沿用**同一份字段契约**（见 app/observability/agents.py）：
+    # 不含 ORM 内部字段、不含异常堆栈或内部路径。
+    return [
+        ProductCandidate.model_validate(p).model_dump(mode="json") for p in products
+    ]
 
 @tool
+@observe(
+    name="tool:retrieve_insurance_clause",
+    as_type="tool",
+    input_extractor=retrieve_clause_input,
+    output_extractor=retrieve_clause_output,
+)
 async def retrieve_insurance_clause(
     query: str,
     k: int,
@@ -73,7 +97,6 @@ async def retrieve_insurance_clause(
         k: 返回的文档的数量
         product_id: 保险产品ID。
     """
-
     # 1.导入Retriever
     from app.rag import retriever
 
@@ -81,12 +104,13 @@ async def retrieve_insurance_clause(
     chunks: list[ParentChunk] = await retriever.retrieve(query, k, product_id)
 
     # 3.把查询到的ParentChunk变成字符串
-    results = [
+    # **返回给模型的 results 保持完整原文**——截断只发生在上报路径
+    # （见 app/observability/agents.py 的 retrieve_clause_output），
+    # 否则模型看到的就是半条条款，检索质量无声下降且不报任何错。
+    return [
         f"section_path: {chunk.section_path}\n content:{chunk.content}"
         for chunk in chunks
     ]
-
-    return results
 
 
 def _decimal_to_str(value: Decimal | None) -> str | None:
@@ -95,6 +119,12 @@ def _decimal_to_str(value: Decimal | None) -> str | None:
 
 
 @tool
+@observe(
+    name="tool:save_insurance_plan",
+    as_type="tool",
+    input_extractor=save_plan_input,
+    output_extractor=save_plan_output,
+)
 async def save_insurance_plan(
     plan: InsurancePlanCreate,
     runtime: ToolRuntime[InsuranceAgentContext],
@@ -121,6 +151,9 @@ async def save_insurance_plan(
                     最低年缴保费与最高年缴保费之间。
     """
 
+    # 上报沿用**工具现有的字段边界**（见 app/observability/agents.py）：
+    # 不含 ORM 内部字段、不含堆栈或内部路径；`runtime`（ToolRuntime）
+    # 是调用上下文，不是业务入参，不进上报。
     try:
         async with async_session_scope() as session:
             service = InsurancePlanService(session)

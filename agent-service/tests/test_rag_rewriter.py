@@ -46,7 +46,11 @@ class _FakeModel:
         self._delay = delay
         self.calls: list[list] = []
 
-    async def ainvoke(self, messages):
+    async def ainvoke(self, messages, config=None):
+        # `config` 是 LangChain 的标准入参：启用可观测性时改写器会把
+        # Langfuse 的 CallbackHandler 挂上来（见 app/rag/rewriter.py 的
+        # `_call_model`）。假模型必须容忍这个参数，否则测试会随「追踪开关」
+        # 的开合而失败——测试不该依赖配置。
         self.calls.append(messages)
         if self._delay:
             await asyncio.sleep(self._delay)

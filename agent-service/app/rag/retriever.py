@@ -34,6 +34,15 @@ from langchain_milvus import Milvus
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.infra.database import AsyncSessionFactory
+from app.infra.langfuse import observe
+from app.observability.rag import (
+    parent_expansion_input,
+    parent_expansion_output,
+    recall_input,
+    recall_output,
+    rerank_input,
+    rerank_output,
+)
 from app.rag import fusion
 from app.rag.exceptions import RerankUnavailableException
 from app.rag.reranker import LlamaCppReranker, Reranker
@@ -101,6 +110,10 @@ class ParentChunkRetriever:
         started = time.perf_counter()
 
         # 1.查询改写（关闭 / 降级时都是 [原查询]，链路行为与引入改写前一致）
+        #
+        # 观测点挂在**改写器自己的 `rewrite()`** 上（`app/rag/rewriter.py`）：
+        # 「降级」与「缓存命中」两个标记在**那一次调用内部**算出，不靠改写器
+        # 实例上的跨请求诊断字段（改写器是全局单例，并发请求会互相覆盖）。
         rewrite_started = time.perf_counter()
         rewriter = self._get_rewriter()
         queries = await rewriter.rewrite(query)
@@ -111,6 +124,7 @@ class ParentChunkRetriever:
 
         # 3.RRF 融合 + 截断到重排候选上限
         #    改写式与原查询在融合中**地位相同**：不引入任何按来源分支的权重。
+        #    观测点挂在**既有的** `fusion.rrf_fuse` 上（见 `app/rag/fusion.py`）。
         fused = fusion.rrf_fuse(
             [*dense_lists, *sparse_lists],
             k=settings.rag.rrf_k,
@@ -183,8 +197,22 @@ class ParentChunkRetriever:
 
         return dense_lists, sparse_lists
 
+    @observe(
+        name="rag:recall_dense",
+        input_extractor=recall_input,
+        output_extractor=recall_output,
+    )
     def _search_dense(self, query: str, product_id: int) -> list[fusion.Chunk]:
-        """稠密语义路：以查询向量检索。"""
+        """稠密语义路：以查询向量检索。
+
+        观测点记录**产品过滤条件**与**召回条数**——这两个字段回答了
+        "这次为什么没召回到条款"最常见的两个原因（范围不对 / 根本没召回）。
+
+        观测点开在**这个同步方法**上：真正的检索是阻塞调用（Milvus gRPC），
+        经 `asyncio.to_thread` 跑在线程里，而 `to_thread` 会 `copy_context()`
+        传播 contextvars——线程里的观测点照样挂在调用点的当前观测点之下，
+        父子关系正确。不需要为了埋点再包一层 async。
+        """
         vector = self._vector_store.embeddings.embed_query(query)
         hits = self._vector_store.client.search(
             collection_name=self._vector_store.collection_name,
@@ -196,10 +224,17 @@ class ParentChunkRetriever:
         )
         return self._to_chunks(hits)
 
+    @observe(
+        name="rag:recall_sparse",
+        input_extractor=recall_input,
+        output_extractor=recall_output,
+    )
     def _search_sparse(self, query: str, product_id: int) -> list[fusion.Chunk]:
         """稀疏关键词路：原始文本走 Milvus 全文检索（BM25 中文 analyzer）。
 
         BM25 路的价值在专有名词、条款编号、术语——这些恰好是稠密向量容易漏掉的。
+
+        观测点与稠密路同一套字段口径（挂在**既有的**这个同步方法上）。
         """
         hits = self._vector_store.client.search(
             collection_name=self._vector_store.collection_name,
@@ -258,12 +293,22 @@ class ParentChunkRetriever:
                 return str(value)
         return f"__no_pk__{index}"
 
+    @observe(
+        name="rag:rerank",
+        input_extractor=rerank_input,
+        output_extractor=rerank_output,
+    )
     async def _rerank(
         self,
         query: str,
         candidates: list[fusion.Chunk],
     ) -> tuple[list[fusion.Chunk], dict[str, Any]]:
-        """用 cross-encoder 精排；不可用时降级为 RRF 序。"""
+        """用 cross-encoder 精排；不可用时降级为 RRF 序。
+
+        **降级事实与降级原因落在返回值的 `meta` 里**——观测点从返回值里读
+        （见 `app/observability/rag.py` 的 `rerank_output`），这是"这次为什么
+        没提质"在链路视图里的唯一答案来源。
+        """
         meta: dict[str, Any] = {
             "input": len(candidates),
             "ms": 0,
@@ -317,6 +362,11 @@ class ParentChunkRetriever:
         )
         return ordered, meta
 
+    @observe(
+        name="rag:parent_expansion",
+        input_extractor=parent_expansion_input,
+        output_extractor=parent_expansion_output,
+    )
     async def _expand_parents(
         self,
         candidates: list[fusion.Chunk],

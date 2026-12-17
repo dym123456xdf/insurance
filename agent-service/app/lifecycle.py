@@ -28,8 +28,9 @@ logger = get_logger(__name__)
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """应用生命周期：启动时准备资源，关闭时按创建顺序的逆序释放。
 
-    资源创建顺序：RAG(Milvus 客户端，懒加载，这里显式触发) → 业务库 → Checkpointer → Agent；
-    释放顺序由 AsyncExitStack 保证为其逆序：Checkpointer → 业务库 → RAG。
+    资源创建顺序：Langfuse(追踪客户端) → RAG(Milvus 客户端，懒加载，这里显式触发)
+    → 业务库 → Checkpointer → Agent；
+    释放顺序由 AsyncExitStack 保证为其逆序：Agent → Checkpointer → 业务库 → RAG → Langfuse。
     """
     logger.info("应用启动中", app_name=settings.app.name)
 
@@ -37,9 +38,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     from app.agents.orchestrator import init_insurance_agent
     from app.infra.checkpointer import close_checkpointer, init_checkpointer
     from app.infra.database import check_database, close_database
+    from app.infra.langfuse import init_langfuse, shutdown_langfuse
     from app.rag import close_rag, init_rag
 
     async with AsyncExitStack() as stack:
+        # Langfuse 追踪客户端：构造失败只记 warning，**MUST NOT 阻塞应用启动**。
+        # 追踪是旁路——密钥写错、服务没起，都只是「少一层链路」，不是「服务不可用」。
+        # 关闭时 flush + shutdown：注册在最前面 → 退出时最后执行（逆序释放）。
+        stack.callback(shutdown_langfuse)
+        try:
+            init_langfuse()
+        except Exception:
+            logger.warning("Langfuse 初始化异常，追踪未启用", exc_info=True)
+
         # Milvus 客户端是懒加载的（见 app/rag/__init__.py），这里显式触发一次，
         # 让 embedding 指纹校验在**启动时**发生，而不是推迟到第一次用户提问
         stack.callback(close_rag)

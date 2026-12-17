@@ -13,6 +13,11 @@ dependencies = [
     # （传递依赖随时可能因为上游改版而消失）
     "httpx>=0.29.0",
     "ipykernel>=7.3.0",
+    # 可观测性（Langfuse）。**上限 <5 是刻意的护栏**：
+    # Langfuse SDK v5 要求服务端 >= 4.59 或 Cloud，本机自建服务端是 4.5.0，
+    # 用 v5 属于不受支持的组合。上限不封死的话，一次 pip install -U 就会
+    # 把 SDK 升到 v5，静默变成不受支持的组合。
+    "langfuse>=4.5,<5",
     "langchain>=1.3.14",
     "langchain-community>=0.4.2",
     "langchain-mcp-adapters>=0.3.0",

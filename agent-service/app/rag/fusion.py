@@ -2,6 +2,10 @@
 
 **纯函数**：不连 Milvus、不连模型、不连网络，因此可以直接单测。
 
+**唯一的例外是追踪观测点**：`rrf_fuse` 上挂了 `@observe`（融合是检索链路上
+的一环，链路视图里必须能看到它）。追踪关闭时装饰器是**真正的空操作**——
+不进 SDK、不开观测点、不发请求，函数的返回值与调用形态一个字都不变。
+
 公式：`score(d) = Σ 1 / (k + rank_i(d))`，`rank` 从 1 开始。
 
 **只看名次不看分数**：BM25 分数无上界、余弦分数在 [-1,1]，量纲不一致且会随语料
@@ -23,6 +27,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Sequence
 
+from app.infra.langfuse import observe
+from app.observability.rag import rrf_input, rrf_output
+
 # 业界惯例（Elasticsearch / 主流 RAG 框架默认值）
 DEFAULT_RRF_K = 60
 
@@ -41,6 +48,11 @@ class Chunk:
     score: float | None = None
 
 
+@observe(
+    name="rag:rrf_fusion",
+    input_extractor=rrf_input,
+    output_extractor=rrf_output,
+)
 def rrf_fuse(
     candidate_lists: Sequence[Sequence[Chunk]],
     k: int = DEFAULT_RRF_K,

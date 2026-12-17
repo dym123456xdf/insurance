@@ -32,6 +32,7 @@ from app.common.error_contract import (
 from app.core.exceptions import BusinessException, SystemException
 from app.core.messages import INTERNAL_ERROR_MESSAGE, VALIDATION_ERROR_MESSAGE
 from app.core.logging import get_logger
+from app.infra.langfuse import current_trace_id
 
 logger = get_logger(__name__)
 
@@ -90,9 +91,14 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def handle_unexpected_error(
         request: Request, exc: Exception
     ) -> JSONResponse:
-        # 错误编号：一个不可预测的 UUID（不含堆栈、路径、SQL、第三方原始报错）。
-        # 用户报障时把它念给客服，运维就能在日志里精确定位到那一次异常。
-        trace_id = uuid.uuid4().hex
+        # 错误编号：**优先取当前 Langfuse 追踪记录的 id**——用户报障时报出这个
+        # 编号，客服/运维能直接在 Langfuse UI 里检索到那一次请求的完整链路。
+        # 取不到（追踪未启用、后端故障、本轮未产生追踪记录）时回退为本地生成的
+        # 关联 id：**回退时响应体的字段集合与追踪可用时完全一致**，
+        # MUST NOT 缺省 trace_id、MUST NOT 为空。
+        #
+        # 无论哪种来源，编号都不含堆栈、路径、SQL、第三方原始报错。
+        trace_id = current_trace_id() or uuid.uuid4().hex
         # 绑定到日志上下文：该次请求之后产生的每一条日志都带上同一个编号。
         # 用 token 复位，避免 keep-alive 连接上的下一个请求继承到这个编号。
         tokens = structlog.contextvars.bind_contextvars(trace_id=trace_id)

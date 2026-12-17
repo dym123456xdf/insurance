@@ -1,4 +1,5 @@
 import json
+import uuid
 from uuid import UUID
 
 from fastapi.sse import ServerSentEvent
@@ -12,7 +13,13 @@ from app.common.thread_id import normalize_thread_id, thread_config
 from app.core.exceptions import BusinessException, SystemException
 from app.core.logging import get_logger
 from app.core.messages import INTERNAL_ERROR_MESSAGE, SYSTEM_ERROR_MESSAGE
+from app.infra.langfuse import (
+    current_trace_id,
+    get_callback_handler,
+    observe,
+)
 from app.modules.chat_thread.repository import ChatThreadRepository
+from app.observability.chat import chat_input, chat_trace_attributes
 from app.modules.chat_thread.exceptions import ChatThreadNotFoundException
 from .schema import ChatRequest
 from ...agents.schemas import InsuranceAgentContext
@@ -77,6 +84,11 @@ class ChatService:
             raise ChatThreadNotFoundException()
         return thread_id_str
 
+    @observe(
+        name="chat",
+        input_extractor=chat_input,
+        trace_attributes=chat_trace_attributes,
+    )
     async def chat_stream(self, user_id: int, request: ChatRequest):
         """实现Agent流式对话的函数"""
 
@@ -89,19 +101,37 @@ class ChatService:
         # 3.组织config，实现会话记忆
         #    thread_id 交给会话记忆层必须是字符串（Checkpointer 的 thread_id 是 TEXT 主键），
         #    这里统一由 thread_config 归一，request.thread_id（UUID 对象）不再直接进 LangGraph。
+        #    追踪用的会话标识（归一后的 thread_id）由观测采集策略算，见 app/observability/chat.py。
         config = thread_config(request.thread_id)
 
         context = InsuranceAgentContext(user_id=user_id)
+
+        #    LangChain 侧的自动埋点（Agent 执行、其内部的 LLM 生成与工具调用）
+        #    靠这个 handler 挂到 config 上。追踪未启用时它是 None —— 此时
+        #    **不传 callbacks**，绝不用空列表去影响 LangChain 的行为。
+        callback_handler = get_callback_handler()
+        run_config = dict(config)
+        if callback_handler is not None:
+            run_config["callbacks"] = [callback_handler]
 
         # 4.调用Agent
         # 注意：SSE 的响应头在第一个数据块之前就发出去了，
         # 这里如果直接抛异常，前端只会拿到一个断掉的流，什么提示都看不到。
         # 所以模型/服务异常统一在这里兜住，转成一条用户看得懂的提示。
         # 建流和迭代都可能报错（前者是建流/配置阶段，后者是模型调用阶段），要一起包住。
+        #
+        # 根观测点由 `@observe` 装饰器开在**这个异步生成器**上：一轮对话 =
+        # 一条追踪记录，观测点覆盖「建流 + 迭代取事件」整段，耗时有意义。
+        # **不用 FastAPI 中间件开根观测点**——SSE 场景下中间件的 `call_next`
+        # 在响应头发出后就返回了，观测点会在流开始前就结束。
+        #
+        # 入参摘要与 trace 级字段（用户 / 会话 / 环境 / 标签）由装饰器按
+        # `app/observability/chat.py` 的采集策略写入——业务代码里一行观测
+        # 调用都没有。
         try:
             stream = await self.agent.astream_events(
                 _input,
-                config,
+                run_config,
                 context=context,
                 version="v3"
             )
@@ -129,6 +159,9 @@ class ChatService:
             logger.exception("系统异常，结束本轮流式响应")
             # 错误码取自异常自身（SYSTEM_ERROR），文案取系统异常的固定对客文案，
             # 与 REST 路径逐字一致。
+            #
+            # **已分类的故障不附带 trace_id**：业务异常与系统异常的错误码
+            # 已经足够定位，前端也不必多解析一个它用不上的字段。
             yield ServerSentEvent(
                 data=json.dumps({"code": e.code, "message": SYSTEM_ERROR_MESSAGE}, ensure_ascii=False),
                 event="error",
@@ -136,9 +169,16 @@ class ChatService:
         except Exception:
             # 兜底：任何未预料的异常都不能让前端拿到断流
             logger.exception("对话流异常中断")
+            # 未预期异常额外附带错误编号：优先取当前追踪记录的 id
+            #（用户报障时能直接在 Langfuse UI 里搜到那一次请求），
+            # 取不到则回退为本地生成的关联 id。
             yield ServerSentEvent(
                 data=json.dumps(
-                    {"code": INTERNAL_ERROR_CODE, "message": INTERNAL_ERROR_MESSAGE},
+                    {
+                        "code": INTERNAL_ERROR_CODE,
+                        "message": INTERNAL_ERROR_MESSAGE,
+                        "trace_id": current_trace_id() or uuid.uuid4().hex,
+                    },
                     ensure_ascii=False,
                 ),
                 event="error",

@@ -294,6 +294,47 @@ class LoggingSettings(EnvSettings):
     level: str = Field(alias="LOGGING_LEVEL", default="INFO")  # 可选值：DEBUG、INFO、WARNING、ERROR、CRITICAL
 
 
+class ObservabilitySettings(EnvSettings):
+    """可观测性（Langfuse）相关配置。
+
+    **追踪端点必须是本机自建实例**：上报内容包含用户提问、模型回答与保险条款正文，
+    指向 `cloud.langfuse.com` 等公网 SaaS 等于让这些内容离开本机——那是
+    「条款正文与用户对话内容不得离开本机」这条既有约束的破口。
+    本机自建的 Langfuse（v4.5.0，Docker）满足这条约束。
+    """
+
+    # 追踪总开关。**默认 true**：可观测性不改变业务行为，它的价值恰恰在
+    # 「出事的时候它得在」。默认关闭等于默认在最需要的时候没有链路。
+    # 但凭据缺失会自动降级为「未启用」，所以不配就是「不生效」。
+    enabled: bool = Field(alias="LANGFUSE_ENABLED", default=True)
+
+    # 项目 API Key：public key（可上报）与 secret key（可写入），
+    # 在 Langfuse UI 的项目设置页生成。两个 key 任一缺失 → 追踪不启用。
+    public_key: str = Field(alias="LANGFUSE_PUBLIC_KEY", default="")
+    secret_key: str = Field(alias="LANGFUSE_SECRET_KEY", default="")
+
+    # 追踪后端地址。**必须是本机自建实例**，不得指向公网 SaaS。
+    host: str = Field(alias="LANGFUSE_HOST", default="http://localhost:3000")
+
+    # 环境标识（local / staging / prod……）与版本标识（release）。
+    # 两者都可配置，用于在 Langfuse UI 里按环境/版本切分与筛选 trace。
+    environment: str = Field(alias="LANGFUSE_ENVIRONMENT", default="local")
+    release: str = Field(alias="LANGFUSE_RELEASE", default="")
+
+    # 采样率（0.0~1.0）。默认全采样——只有全采样才能观察到长尾的那一次慢请求。
+    # 采样是给存储成本用的旋钮，不是默认行为。
+    sample_rate: float = Field(alias="LANGFUSE_SAMPLE_RATE", default=1.0)
+
+    # 单条条款正文上报到追踪存储的字符数上限。超出部分截去。
+    #
+    # **只作用于上报路径**：交给模型的条款正文永远保持完整原文，
+    # 截断只影响「写进追踪存储多少」。
+    clause_content_max_chars: int = Field(
+        alias="LANGFUSE_CLAUSE_CONTENT_MAX_CHARS",
+        default=2000,
+    )
+
+
 class Settings(EnvSettings):
     """应用总配置，按分组聚合"""
 
@@ -302,6 +343,7 @@ class Settings(EnvSettings):
     llm: LLMSettings = Field(default_factory=LLMSettings)
     rag: RAGSettings = Field(default_factory=RAGSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
+    observability: ObservabilitySettings = Field(default_factory=ObservabilitySettings)
 
 
 # 项目启动直接初始化

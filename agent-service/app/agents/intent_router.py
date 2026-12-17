@@ -4,8 +4,10 @@ from typing import Literal
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from app.core.exceptions import SystemException
+from app.infra.langfuse import get_callback_handler, observe
 from app.infra.llm import build_chat_model
 from app.core.logging import get_logger
+from app.observability.agents import intent_router_input, intent_router_output
 from .schemas import RouteResult
 logger = get_logger(__name__)
 
@@ -35,6 +37,11 @@ class IntentRouter:
             "tags": ["nostream"]
         })
 
+    @observe(
+        name="intent_router",
+        input_extractor=intent_router_input,
+        output_extractor=intent_router_output,
+    )
     def route(
         self,
         query: str, # 用户本轮的提问
@@ -46,6 +53,11 @@ class IntentRouter:
         返回 str 表示命中寒暄规则，直接把固定回复文案带回去。
         模型调用失败时抛 SystemException，不在这里兜底成"识别失败"。
         """
+        # 观测点覆盖**两条路径**（寒暄规则命中 / 模型识别）：
+        # 寒暄路径虽然没有调用模型，但它同样是"意图识别"这个环节的一部分，
+        # MUST NOT 因为"没调用模型"就在链路上完全不留痕迹。
+        # 采集策略在 `app/observability/agents.py`——业务代码里不写观测调用。
+
         # 1.寒暄识别（基于规则，正则表达式匹配）
         # 纯本地逻辑，不依赖模型，不会失败；放在 try 外面，
         # 万一它出错，那是代码 bug，应该直接暴露而不是伪装成模型故障
@@ -55,11 +67,22 @@ class IntentRouter:
             return response_by_social_intent(intent)
 
         # 2.基于模型识别意图
+        #
+        # **callback 必须显式传**：route_node 是 LangGraph 调用的**普通
+        # Python 函数**（不是 Runnable），LangChain 的 callback 不会自动
+        # 流进它内部调用的 invoke —— 依赖自动传播是最容易漏掉的一处。
+        callback_handler = get_callback_handler()
+        invoke_config = (
+            {"callbacks": [callback_handler]} if callback_handler is not None else None
+        )
         try:
-            result: RouteResult = self.route_model.invoke([
-                SystemMessage(content=SYSTEM_PROMPT),
-                HumanMessage(content=f"用户问题:{query}\n 历史上下文：{context}\n")
-            ])
+            result: RouteResult = self.route_model.invoke(
+                [
+                    SystemMessage(content=SYSTEM_PROMPT),
+                    HumanMessage(content=f"用户问题:{query}\n 历史上下文：{context}\n")
+                ],
+                config=invoke_config,
+            )
         except Exception as e:
             # 模型调用失败（鉴权失败/限流/超时/返回格式不合法），
             # 统一收敛成 SystemException：它是"系统故障"，不是"用户意图不明"，

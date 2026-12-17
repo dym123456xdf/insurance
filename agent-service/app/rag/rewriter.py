@@ -38,6 +38,8 @@ from typing import Any, Protocol, runtime_checkable
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.infra.langfuse import get_callback_handler, observe
+from app.observability.rag import rewrite_input, rewrite_output
 
 logger = get_logger(__name__)
 
@@ -127,6 +129,44 @@ def _load_config() -> _RewriteConfig:
     )
 
 
+@dataclass(frozen=True)
+class _RewriteOutcome:
+    """一次改写的结果，**带着这一次调用内部**的降级标记。
+
+    「降级原因」必须跟着这一次调用的结果一起往上传，不能靠调用方回头去读
+    改写器实例上的诊断字段——改写器是全局单例，并发请求会互相覆盖那个字段
+    （见 design.md D14）。缓存命中与否由 `rewrite()` 自己知道（它就在分支里），
+    不必再往结果里塞。
+    """
+
+    queries: list[str]
+    degraded_reason: str | None = None
+
+
+class RewriteQueries(list[str]):
+    """检索式列表 + **这一次调用**的状态标记。
+
+    为什么要让返回值带上状态：观测点要在**这一次调用内部**知道「有没有命中
+    缓存」「有没有降级」，而这两个标记既不是入参、也不是列表本身能表达的。
+    挂在返回值上，观测点既不用读改写器实例上的跨请求诊断字段（全局单例，
+    并发请求会互相覆盖），也不用让业务代码主动写一行观测调用。
+
+    它仍然是 `list[str]`：与原查询、缓存、检索式列表的一切用法一字不变
+    （`==`、索引、`len` 都照常工作）。
+    """
+
+    def __init__(
+        self,
+        queries: Any,
+        *,
+        cache_hit: bool = False,
+        degraded_reason: str | None = None,
+    ) -> None:
+        super().__init__(queries)
+        self.cache_hit = cache_hit
+        self.degraded_reason = degraded_reason
+
+
 @runtime_checkable
 class QueryRewriter(Protocol):
     """查询改写能力的接口约定。
@@ -148,8 +188,19 @@ class QueryRewriter(Protocol):
 class NullQueryRewriter:
     """改写关闭时的空实现：只回原查询，不产生任何外部请求。"""
 
+    @observe(
+        name="rag:query_rewrite",
+        input_extractor=rewrite_input,
+        output_extractor=rewrite_output,
+    )
     async def rewrite(self, query: str) -> list[str]:
-        return [query]
+        """回原查询。
+
+        观测点照样产出：查询改写是检索链路上的**一个环节**，关掉改写时它
+        仍然在链路上占一格——链路视图里必须能区分「改写没开」与「改写这一环
+        压根没跑」。
+        """
+        return RewriteQueries([query])
 
 
 class LLMQueryRewriter:
@@ -190,6 +241,7 @@ class LLMQueryRewriter:
         # 同 key 的并发请求共用一次模型调用（单飞）。见 `rewrite()`。
         self._inflight: dict[str, asyncio.Task] = {}
         self._last_cache_hit: bool | None = None
+        self._last_degraded_reason: str | None = None
 
     @property
     def last_cache_hit(self) -> bool | None:
@@ -198,31 +250,57 @@ class LLMQueryRewriter:
         `None` 表示这次没有经过缓存判断（例如改写关闭、或本次调用早于任何缓存访问）。
 
         这是**尽力而为的诊断字段**：改写器是全局单例，并发请求会互相覆盖它。
-        权威信号是 `rag_query_rewrite_cache_hit` / `_miss` 两个日志事件。
+        权威信号是 `rag_query_rewrite_cache_hit` / `_miss` 两个日志事件；
+        观测点上的缓存命中标记则是在**这一次调用内部**算出来的，不依赖本字段。
         """
         return self._last_cache_hit
 
+    @property
+    def last_degraded_reason(self) -> str | None:
+        """最近一次 `rewrite()` 降级的原因；未降级时为 `None`。
+
+        降级判定**全部收敛在改写器内部**（见 `_degrade`），调用方
+        （`ParentChunkRetriever`）不需要写任何 try/except。
+
+        与 `last_cache_hit` 一样是**尽力而为的诊断字段**：改写器是全局单例，
+        并发请求会互相覆盖它。权威信号仍是 `rag_query_rewrite_degraded` 日志事件；
+        观测点上的降级标记则是在**这一次调用内部**算出来的，不依赖本字段。
+        """
+        return self._last_degraded_reason
+
     # --- 对外入口 ----------------------------------------------------------
 
+    @observe(
+        name="rag:query_rewrite",
+        input_extractor=rewrite_input,
+        output_extractor=rewrite_output,
+    )
     async def rewrite(self, query: str) -> list[str]:
         """改写一条查询；任何失败都降级为 `[query]`。
 
         缓存查找放在**第一次 await 之前**：否则两个并发的相同 query 可能都穿透到
         模型，白白多花一次云端调用。同 key 的并发再由 `_inflight` 单飞兜住——
         单靠「先查缓存」不够，因为两个请求可能都在第一个写回缓存之前就查过了。
+
+        观测点挂在**这里**（而不是检索器里另开一个包装方法）：降级与缓存命中
+        两个标记跟着**返回值**走（`RewriteQueries`），在**这一次调用内部**就
+        算出来了，不依赖改写器实例上的跨请求诊断字段——改写器是全局单例，
+        并发请求会互相覆盖它们。
         """
         # --- 缓存查找（同步块内无 await）---
         cached = self._cache_get(query)
         if cached is not None:
             self._last_cache_hit = True
+            self._last_degraded_reason = None
             logger.info(
                 EVENT_CACHE_HIT,
                 query_length=len(query),
                 queries=len(cached),
             )
-            return list(cached)
+            return RewriteQueries(cached, cache_hit=True)
 
         self._last_cache_hit = False
+        self._last_degraded_reason = None
         logger.info(EVENT_CACHE_MISS, query_length=len(query))
 
         # --- 同 key 并发单飞 ---
@@ -234,14 +312,16 @@ class LLMQueryRewriter:
         try:
             # shield：外层被取消时不要连带把共享的模型调用取消掉，
             # 否则一个用户的取消会连累另一个等同一个结果的请求。
-            return await asyncio.shield(task)
+            outcome = await asyncio.shield(task)
         finally:
             if owner:
                 self._inflight.pop(query, None)
 
+        return RewriteQueries(outcome.queries, degraded_reason=outcome.degraded_reason)
+
     # --- 内部实现 ----------------------------------------------------------
 
-    async def _rewrite_uncached(self, query: str) -> list[str]:
+    async def _rewrite_uncached(self, query: str) -> _RewriteOutcome:
         """真正调模型 + 解析 + 后处理。所有失败都收敛成 `[query]`。"""
         started = time.perf_counter()
         try:
@@ -266,17 +346,21 @@ class LLMQueryRewriter:
             rewritten=len(queries) - 1,
             queries=len(queries),
         )
-        return queries
+        return _RewriteOutcome(queries=queries)
 
-    def _degrade(self, query: str, reason: str, started: float) -> list[str]:
+    def _degrade(self, query: str, reason: str, started: float) -> _RewriteOutcome:
         """降级：只回原查询，并记下原因。"""
+        # 降级原因随结果一起往上传：观测点在**这一次调用内部**拿到它，
+        # 让"这次改写没生效"在链路视图里一眼可见——不靠改写器实例上的
+        # 诊断字段（全局单例，并发请求会互相覆盖）。
+        self._last_degraded_reason = reason
         logger.warning(
             EVENT_DEGRADED,
             reason=reason,
             detail="退回仅用原始查询检索",
             elapsed_ms=round((time.perf_counter() - started) * 1000),
         )
-        return [query]
+        return _RewriteOutcome(queries=[query], degraded_reason=reason)
 
     async def _call_model(self, query: str) -> str:
         """调模型拿原始文本输出。任何异常都往上抛给 `_rewrite_uncached` 降级。"""
@@ -294,10 +378,24 @@ class LLMQueryRewriter:
             HumanMessage(content=f"待改写的用户查询：\n{query}"),
         ]
 
-        response = await asyncio.wait_for(
-            model.ainvoke(messages),
-            timeout=self._timeout,
-        )
+        # **callback 必须显式传**：改写模型不是 LangGraph 节点里的 Runnable，
+        # 它是被检索链路直接调用的普通方法——LangChain 的 callback 不会
+        # 自动流进来。显式传之后，这次模型调用会自动成为「查询改写」
+        # 观测点的子节点，模型名与 token 用量也随之可见。
+        #
+        # 追踪未启用时**连 config 参数都不传**：调用形态与引入追踪之前逐字一致。
+        callback_handler = get_callback_handler()
+
+        if callback_handler is not None:
+            response = await asyncio.wait_for(
+                model.ainvoke(messages, config={"callbacks": [callback_handler]}),
+                timeout=self._timeout,
+            )
+        else:
+            response = await asyncio.wait_for(
+                model.ainvoke(messages),
+                timeout=self._timeout,
+            )
         content = getattr(response, "content", None)
         if isinstance(content, list):
             # 部分 provider 会把 content 拆成 [{type: "text", text: "..."}, ...]
